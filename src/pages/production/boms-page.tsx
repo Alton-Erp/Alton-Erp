@@ -101,7 +101,11 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
   const bulkDone = (r: BomBulkStatusResult) => {
     setBulkTarget(null)
     setSelected(new Set())
-    setBulkNotice(`${r.updated} BOM${r.updated === 1 ? '' : 's'} ${r.target === 'APPROVED' ? 'activated' : 'deactivated'}${r.skipped ? `; ${r.skipped} skipped (already ${r.target === 'APPROVED' ? 'active' : 'inactive'})` : ''}.`)
+    const approved = (r.summary?.approve_draft ?? 0) + (r.summary?.approve_pending ?? 0)
+    const parts = r.target === 'APPROVED'
+      ? [approved && `${approved} approved and activated`, r.summary?.reactivate && `${r.summary.reactivate} reactivated`].filter(Boolean)
+      : []
+    setBulkNotice(`${r.updated} BOM${r.updated === 1 ? '' : 's'} ${r.target === 'APPROVED' ? 'activated' : 'deactivated'}${parts.length ? ` (${parts.join(', ')})` : ''}${r.skipped ? `; ${r.skipped} skipped (already ${r.target === 'APPROVED' ? 'active' : 'inactive'})` : ''}.`)
     boms.reload()
     setCountsRefresh((n) => n + 1)
   }
@@ -243,7 +247,7 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
           actions: (
             <>
               <Button type="button" size="sm" variant="outline" disabled={selectedListed.size === 0 || !canActivate} data-testid="bom-bulk-activate"
-                title={canActivate ? 'Activate the selected inactive BOMs' : 'Activating BOMs needs permission to approve BOMs'} onClick={() => setBulkTarget('APPROVED')}>
+                title={canActivate ? 'Approve and activate the selected draft, pending and inactive BOMs' : 'Activating BOMs needs permission to approve BOMs'} onClick={() => setBulkTarget('APPROVED')}>
                 <CircleCheck /> Activate Selected
               </Button>
               <Button type="button" size="sm" variant="outline" disabled={selectedListed.size === 0 || !canDeactivate} data-testid="bom-bulk-deactivate"

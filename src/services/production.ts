@@ -106,18 +106,34 @@ export interface BomBulkStatusLine {
   product_name: string | null
   status: BomStatus | null
   action: 'UPDATE' | 'SKIP' | 'BLOCKED'
+  /** What an UPDATE does (migration 20261231091300): approve a draft / a pending BOM, reactivate, deactivate. */
+  transition?: 'APPROVE_DRAFT' | 'APPROVE_PENDING' | 'REACTIVATE' | 'DEACTIVATE' | null
   reason: string | null
+  /** e.g. which active version an approval replaces. */
+  note?: string | null
+}
+export interface BomBulkStatusSummary {
+  update: number
+  skip: number
+  blocked: number
+  /** From migration 20261231091300 (absent before it). */
+  selected?: number
+  approve_draft?: number
+  approve_pending?: number
+  reactivate?: number
+  deactivate?: number
 }
 export interface BomBulkStatusPreview {
   target: BomBulkTarget
   lines: BomBulkStatusLine[]
-  summary: { update: number; skip: number; blocked: number }
+  summary: BomBulkStatusSummary
 }
 export interface BomBulkStatusResult {
   target: BomBulkTarget
   batch_id: string
   updated: number
   skipped: number
+  summary?: BomBulkStatusSummary
   lines: BomBulkStatusLine[]
 }
 /** What a bulk status change would do per BOM (changes nothing). */

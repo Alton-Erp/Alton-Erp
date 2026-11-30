@@ -58,4 +58,9 @@ describe('BOM list wiring', () => {
     assert.ok(dialog.includes('disabled={busy || loading || !preview || blocked.length > 0 || preview.summary.update === 0}'))
     assert.match(dialog, /Deselect the \{blocked\.length\} blocked BOM/)
   })
+  it('Approve & Activate: drafts and pending BOMs counted separately; headline and button say approve and activate (20261231091300)', () => {
+    assert.ok(dialog.includes("const confirmLabel = target === 'APPROVED' && approving > 0 ? 'Approve & Activate' : v.title"))
+    assert.ok(dialog.includes('will be approved and activated.'))
+    for (const s of ['Draft BOMs to be approved and activated', 'Pending BOMs to be approved and activated', 'Inactive BOMs to be reactivated']) assert.ok(dialog.includes(s), s)
+  })
 })

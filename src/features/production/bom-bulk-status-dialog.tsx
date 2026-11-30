@@ -12,7 +12,7 @@ import {
 } from '@/services/production'
 
 const VERB: Record<BomBulkTarget, { title: string; done: string; effect: string }> = {
-  APPROVED: { title: 'Activate', done: 'activated', effect: 'They become available for new production orders again (after the usual BOM checks).' },
+  APPROVED: { title: 'Activate', done: 'activated', effect: 'Drafts and pending BOMs are submitted and approved, inactive ones reactivated — with the usual BOM checks and approval rules. Approved BOMs are used for new production orders from their effective date; existing orders, stock and history do not change.' },
   INACTIVE: { title: 'Deactivate', done: 'deactivated', effect: 'They are no longer used for new production orders. Existing orders keep their BOM; nothing is deleted and no stock moves.' },
 }
 
@@ -57,6 +57,14 @@ export function BomBulkStatusDialog({ target, ids, onClose, onDone, onDeselect }
   const v = VERB[target]
   const blocked = preview?.lines.filter((l) => l.action === 'BLOCKED') ?? []
   const skipped = preview?.lines.filter((l) => l.action === 'SKIP') ?? []
+  const sum = preview?.summary
+  // Drafts / pending BOMs are approved (submit + approve); the button says so.
+  const approving = (sum?.approve_draft ?? 0) + (sum?.approve_pending ?? 0)
+  const confirmLabel = target === 'APPROVED' && approving > 0 ? 'Approve & Activate' : v.title
+  const notes = preview?.lines.filter((l) => l.action === 'UPDATE' && l.note) ?? []
+  const headline = !sum ? '' : target === 'APPROVED' && sum.update > 0 && approving === sum.update
+    ? `${sum.update} BOM${sum.update === 1 ? '' : 's'} will be approved and activated.`
+    : `${sum.update} BOM${sum.update === 1 ? '' : 's'} will be ${v.done}.`
   const apply = async () => {
     setBusy(true)
     setError(null)
@@ -83,11 +91,19 @@ export function BomBulkStatusDialog({ target, ids, onClose, onDone, onDeselect }
         {loading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Checking the selected BOMs…</p>}
         {preview && (
           <div className="space-y-2 text-sm" data-testid="bom-bulk-status-summary">
-            <p>
-              <span className="font-medium">{preview.summary.update}</span> will be {v.done}
-              {preview.summary.skip > 0 && <>, <span className="font-medium">{preview.summary.skip}</span> skipped ({target === 'APPROVED' ? 'already active' : 'already inactive'})</>}
-              {preview.summary.blocked > 0 && <>, <span className="font-medium text-shortage">{preview.summary.blocked}</span> cannot be {v.done}</>}.
-            </p>
+            <p className="font-medium" data-testid="bom-bulk-status-headline">{headline}</p>
+            <ul className="space-y-0.5 text-sm" data-testid="bom-bulk-status-breakdown">
+              <li>Selected: <span className="font-medium tabular-nums">{sum?.selected ?? ids.length}</span></li>
+              {target === 'APPROVED' && (sum?.approve_draft ?? 0) > 0 && <li>Draft BOMs to be approved and activated: <span className="font-medium tabular-nums">{sum!.approve_draft}</span></li>}
+              {target === 'APPROVED' && (sum?.approve_pending ?? 0) > 0 && <li>Pending BOMs to be approved and activated: <span className="font-medium tabular-nums">{sum!.approve_pending}</span></li>}
+              {target === 'APPROVED' && (sum?.reactivate ?? 0) > 0 && <li>Inactive BOMs to be reactivated: <span className="font-medium tabular-nums">{sum!.reactivate}</span></li>}
+              {target === 'INACTIVE' && preview.summary.update > 0 && <li>Active BOMs to be deactivated: <span className="font-medium tabular-nums">{preview.summary.update}</span></li>}
+              {preview.summary.skip > 0 && <li>{target === 'APPROVED' ? 'Already active' : 'Already inactive'} (skipped): <span className="font-medium tabular-nums">{preview.summary.skip}</span></li>}
+              {preview.summary.blocked > 0 && <li className="text-shortage">Blocked: <span className="font-medium tabular-nums">{preview.summary.blocked}</span></li>}
+            </ul>
+            {notes.length > 0 && blocked.length === 0 && (
+              <p className="text-xs text-muted-foreground" data-testid="bom-bulk-status-notes">{notes.slice(0, 5).map((l) => `${label(l)}: ${l.note}`).join(' ')}{notes.length > 5 ? ` … and ${notes.length - 5} more.` : ''}</p>
+            )}
             {blocked.length > 0 && (
               <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-900" role="alert" data-testid="bom-bulk-status-blocked">
                 <p className="font-medium">Nothing will be changed while these are selected:</p>
@@ -113,7 +129,7 @@ export function BomBulkStatusDialog({ target, ids, onClose, onDone, onDeselect }
           <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button type="button" onClick={() => void apply()} disabled={busy || loading || !preview || blocked.length > 0 || preview.summary.update === 0}
             variant={target === 'INACTIVE' ? 'destructive' : 'default'} data-testid="bom-bulk-status-confirm">
-            {busy && <Loader2 className="animate-spin" />} {v.title} {preview ? preview.summary.update : ''} BOM{preview?.summary.update === 1 ? '' : 's'}
+            {busy && <Loader2 className="animate-spin" />} {busy && approving > 0 ? 'Approving…' : `${confirmLabel} ${preview ? preview.summary.update : ''} BOM${preview?.summary.update === 1 ? '' : 's'}`}
           </Button>
         </DialogFooter>
       </DialogContent>
