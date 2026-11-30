@@ -148,7 +148,8 @@ const businessFingerprint = () => val(`select md5(string_agg(t, '|' order by t))
 let businessBefore = await businessFingerprint()
 const triggersBefore = await val(`select count(*)::int from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace
   where n.nspname = 'public' and not t.tgisinternal and c.relname not like 'accounting%' and c.relname not like 'purchase_invoice%' and c.relname not like 'bank_%' and c.relname not like 'gst_%'
-  and c.relname not in ('accounts', 'account_groups', 'supplier_payment_allocations')`)
+  and c.relname not in ('accounts', 'account_groups', 'supplier_payment_allocations')
+  and t.tgname not in ('production_order_materials_return_flag', 'production_output_component_returns', 'production_component_returns_guard') -- 20261231091100`)
 
 for (let i = 0; i < 2; i++) {
   await db.exec(await read(path.join(migDir, `${FOUNDATION}.sql`)))
@@ -169,7 +170,8 @@ ok('role matrix: Accounts Manager has all 12; Super Admin all; Management Viewer
   && await permsOf('ADMIN') === 'accounting_reports.read,accounting_settings.manage,accounts.read,vouchers.read' && await permsOf('SALES_MANAGER') === '')
 ok('business tables: no row changed; the only trigger added is the Phase 3 goods-receipt reversal lock', triggersBefore + 1 === await val(`select count(*)::int from pg_trigger t join pg_class c on c.oid = t.tgrelid
   join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and not t.tgisinternal and c.relname not like 'accounting%' and c.relname not like 'purchase_invoice%' and c.relname not like 'bank_%' and c.relname not like 'gst_%'
-  and c.relname not in ('accounts', 'account_groups', 'supplier_payment_allocations')`)
+  and c.relname not in ('accounts', 'account_groups', 'supplier_payment_allocations')
+  and t.tgname not in ('production_order_materials_return_flag', 'production_output_component_returns', 'production_component_returns_guard') -- 20261231091100`)
   && await val(`select count(*)::int from pg_trigger where tgname = 'goods_receipts_invoice_lock' and tgrelid = 'public.goods_receipts'::regclass`) === 1
   && businessBefore === await businessFingerprint())
 ok('not set up: status says so and a voucher is refused', (await acct(`select public.accounting_status()`)).initialized === false
@@ -2557,7 +2559,7 @@ console.log('\nL. Reset registries')
 ok('standard reset: 47 accounting record tables resettable (Phase 2 allocations and budgets, Phase 3 supplier invoices, Phase 4 bank and cash records, Phase 5 GST, GSTR-2B and filing records), 8 configuration tables kept; every public table classified',
   await val(`select count(*)::int from private.erp_reset_tables() where category = 'Accounting'`) === 47
   && await val(`select count(*)::int from private.erp_reset_kept_tables() where table_name like 'account%'`) === 8
-  && await val(`select count(*)::int from private.erp_reset_tables()`) === 191
+  && await val(`select count(*)::int from private.erp_reset_tables()`) === 192 // 191 + production_component_returns (20261231091100)
   && await val(`select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r'
       and (c.relname like 'accounting%' or c.relname in ('accounts', 'account_groups'))
       and c.relname not in (select table_name from private.erp_reset_tables()) and c.relname not in (select table_name from private.erp_reset_kept_tables())`) === 0)
@@ -2914,7 +2916,7 @@ ok('rollback: accounting tables, functions and permissions removed; reset regist
        union all select 'k:' || table_name from private.erp_reset_kept_tables() union all select 'f:' || table_name from private.erp_force_reset_tables()) x`))
 for (const f of [FOUNDATION, AUTO]) await fdb.exec(await read(path.join(migDir, `${f}.sql`)))
 for (const f of after) await fdb.exec(await read(path.join(migDir, f)))
-ok('re-apply after rollback works', await fval(`select count(*)::int from private.erp_reset_tables()`) === 191
+ok('re-apply after rollback works', await fval(`select count(*)::int from private.erp_reset_tables()`) === 192
   && await fval(`select count(*)::int from public.permissions where code like 'vouchers.%'`) === 4)
 await fresh.close()
 

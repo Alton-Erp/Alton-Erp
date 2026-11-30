@@ -76,10 +76,12 @@ interface Line {
   source: BomSource | ''
   /** '' = the component's preferred supplier. */
   supplierId: string
+  /** Subtract / Return to Inventory (migration 20261231091100). Undefined (a draft saved before it) = keep the stored value. */
+  returnToStock?: boolean
 }
 
 // New lines start with the default wastage % from ERP Settings → Production.
-const blankLine = (wastage = '0'): Line => ({ key: crypto.randomUUID(), product: null, quantity: '', wastage, notes: '', source: '', supplierId: '' })
+const blankLine = (wastage = '0'): Line => ({ key: crypto.randomUUID(), product: null, quantity: '', wastage, notes: '', source: '', supplierId: '', returnToStock: false })
 
 export default function BomEditorPage() {
   const { bomId } = useParams()
@@ -185,6 +187,7 @@ export default function BomEditorPage() {
           notes: i.notes ?? '',
           source: i.source_type ?? '',
           supplierId: i.preferred_supplier_id ?? '',
+          returnToStock: i.return_to_stock === true,
         })),
       )
     })
@@ -203,6 +206,7 @@ export default function BomEditorPage() {
         key: crypto.randomUUID(),
         product: { product_id: i.component_product_id, sku: i.sku, product_name: i.product_name, base_unit: i.inventory_unit, track_batches: false, track_expiry: false },
         quantity: String(i.quantity_required), wastage: String(i.wastage_percentage), notes: i.notes ?? '', source: i.source_type ?? '', supplierId: i.preferred_supplier_id ?? '',
+        returnToStock: i.return_to_stock === true,
       })))
     })
   }, [clone.data])
@@ -277,6 +281,7 @@ export default function BomEditorPage() {
             notes: l.notes.trim() || null,
             source_type: l.source || null,
             preferred_supplier_id: l.supplierId || null,
+            ...(l.returnToStock === undefined ? {} : { return_to_stock: l.returnToStock }),
           })),
         }
       if (activate || revising) {
@@ -605,7 +610,11 @@ export default function BomEditorPage() {
                           <FieldLabel>Wastage %</FieldLabel>
                           <Input aria-label={`Wastage line ${n}`} inputMode="decimal" className="text-right" value={l.wastage} onChange={(e) => updateLine(l.key, { wastage: e.target.value })} disabled={!editable} />
                         </div>
-                        <span className="hidden sm:block" />
+                        <label className="flex items-start gap-2 text-xs sm:pt-6" title="Not consumed by production; its BOM quantity for the quantity produced is added to inventory when production is completed.">
+                          <input type="checkbox" className="mt-0.5 size-4" checked={l.returnToStock === true} disabled={!editable || !l.product}
+                            aria-label={`Subtract / Return to Inventory line ${n}`} onChange={(e) => updateLine(l.key, { returnToStock: e.target.checked })} />
+                          <span className={l.returnToStock ? 'font-medium' : 'text-muted-foreground'} data-testid={`bom-return-${n}`}>Subtract / Return to Inventory</span>
+                        </label>
                       </div>
                       <div className={cn('grid gap-2 sm:items-center', ROW_B)}>
                         <span className="hidden sm:block" />

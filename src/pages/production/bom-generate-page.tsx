@@ -276,7 +276,7 @@ export default function BomGeneratePage() {
               <p className="font-medium">{i + 1}. {rowName(r) || 'Unnamed'} <span className="text-muted-foreground">{r.product ? `${r.product.sku} (existing product)` : r.sku.trim() || '(automatic SKU)'}</span></p>
               {r.template && <p className="text-xs text-muted-foreground">Components from {r.template.bom_code} v{r.template.version} — {r.template.sku} {r.template.product_name} (copy; the source BOM is not changed)</p>}
               <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                {filledLines(r.lines).filter((l) => l.product).map((l) => <li key={l.key}>{l.product!.sku} × {l.quantity || '?'} {l.product!.base_unit}{Number(l.wastage) ? ` (+${l.wastage}% wastage)` : ''}</li>)}
+                {filledLines(r.lines).filter((l) => l.product).map((l) => <li key={l.key}>{l.product!.sku} × {l.quantity || '?'} {l.product!.base_unit}{Number(l.wastage) ? ` (+${l.wastage}% wastage)` : ''}{l.returnToStock ? ' · returned to inventory' : ''}</li>)}
               </ul>
               <p className="mt-1 text-xs">Per {r.output} {unit} · {(() => { const c = linesCost(r.lines, r.output, info); return c.none ? 'no component cost' : `${formatCost(c.perUnit)} per unit${c.complete ? '' : ' (incomplete)'}` })()}</p>
             </div>

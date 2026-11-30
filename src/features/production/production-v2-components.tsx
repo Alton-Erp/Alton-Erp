@@ -16,7 +16,9 @@ import { ProductPicker } from '@/features/inventory/pickers'
 import { useStorage } from '@/features/inventory/use-storage'
 import { qtyInputMode } from '@/features/inventory/whole-units'
 import { useErpPreferences } from '@/features/management/erp-preferences'
-import { SOURCE_TYPE_LABELS, defaultConsumption, standardFor, validateCompletion } from '@/features/production/production-v2-model'
+import {
+  SOURCE_TYPE_LABELS, defaultConsumption, maxRecoverable, rejectedRecoveryProblem, returnedQuantity, standardFor, validateCompletion,
+} from '@/features/production/production-v2-model'
 import { useRequestKey } from '@/hooks/use-request-key'
 import { describeDataError } from '@/lib/errors'
 import { toIsoDate } from '@/lib/format'
@@ -46,7 +48,9 @@ export function RequirementsTable({ lines, showIssued = false, emptyText }: { li
           <TableCell className="text-right tabular-nums">{formatQty(l.reserved)}</TableCell>
           <TableCell className={cn('text-right tabular-nums', Number(l.shortage) > 0 && 'font-medium text-shortage')}>{formatQty(l.shortage)}</TableCell>
           <TableCell>{l.unit}</TableCell>
-          <TableCell>{SOURCE_TYPE_LABELS[l.source_type] ?? l.source_type}</TableCell>
+          <TableCell>{SOURCE_TYPE_LABELS[l.source_type] ?? l.source_type}
+            {l.return_to_stock && <span className="block text-xs font-medium text-foreground" data-testid={`return-to-stock-${l.sku}`}>
+              Returned to inventory{Number(l.returned ?? 0) > 0 ? ` (${formatQty(Number(l.returned), l.unit)} so far)` : ' on completion'}</span>}</TableCell>
         </TableRow>
       ))}</TableBody>
     </Table>
@@ -177,12 +181,17 @@ export function CompleteProductionDialog({ order, lines, mode, onClose, onDone }
   const [wastage, setWastage] = useState(correcting ? String(Number(order.scrap_quantity ?? 0)) : '0')
   const [rejLoc, setRejLoc] = useState('record')
   const [batch, setBatch] = useState('')
+  // Subtract / Return to Inventory lines that track batches: batch and expiry of the returned stock.
+  // … and, for every returned component, an optional quantity recovered from rejected units with its reason.
+  const [returnLots, setReturnLots] = useState<Record<string, { batch: string; expiry: string; recovered: string; reason: string }>>({})
   const [expiry, setExpiry] = useState('')
   const [remarks, setRemarks] = useState(correcting ? '' : (order.notes ?? ''))
   const [reason, setReason] = useState('')
   const [undo, setUndo] = useState(false)
   // In a correction all earlier consumption is reversed first, so nothing counts as issued.
-  const matLines = useMemo(() => lines.filter((l) => l.order_material_id).map((l) => ({
+  // Subtract / Return to Inventory lines are not consumed: they are credited to stock with the output (listed separately below).
+  const returnLines = useMemo(() => lines.filter((l) => l.order_material_id && l.return_to_stock), [lines])
+  const matLines = useMemo(() => lines.filter((l) => l.order_material_id && !l.return_to_stock).map((l) => ({
     order_material_id: l.order_material_id!, sku: l.sku, unit: l.unit, quantity_per_unit: l.quantity_per_unit,
     wastage_percentage: l.wastage_percentage, issued: correcting ? 0 : Number(l.issued ?? 0),
   })), [lines, correcting])
@@ -211,12 +220,27 @@ export function CompleteProductionDialog({ order, lines, mode, onClose, onDone }
     const problems = validateCompletion({ actual, rejected, wastage, consumed }, order.unit, matLines)
     if (date > today) problems.push('The production date cannot be in the future.')
     if (Number(rejected) > 0 && rejLoc !== 'record' && !rejLoc) problems.push('Choose where the rejected goods are kept.')
+    for (const l of returnLines) {
+      const lot = returnLots[l.order_material_id!]
+      const recovery = rejectedRecoveryProblem({ value: lot?.recovered ?? '', reason: lot?.reason ?? '' }, l, Number(rejected) || 0)
+      if (recovery) problems.push(recovery)
+      if (!l.track_batches) continue
+      if (lot?.batch.trim() && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,49}$/.test(lot.batch.trim())) problems.push(`${l.sku}: batch numbers may contain letters, digits and . _ / - only.`)
+      if (l.track_expiry && !lot?.expiry) problems.push(`${l.sku} tracks expiry: enter the expiry date of the returned batch.`)
+      if (lot?.expiry && lot.expiry < date) problems.push(`${l.sku}: the returned batch cannot expire before the production date.`)
+    }
     if (problems.length) return setError(problems.join(' '))
     const data: CompletionData = {
       production_date: date, actual_quantity: actual.trim(), rejected_quantity: rejected.trim() || '0', wastage_quantity: wastage.trim() || '0',
       remarks: remarks.trim() || null, batch_number: batch.trim() || null, expiry_date: expiry || null,
       rejected_location_id: Number(rejected) > 0 && rejLoc !== 'record' ? rejLoc : null,
       materials: matLines.map((l) => ({ order_material_id: l.order_material_id, quantity: (consumed[l.order_material_id] ?? '0').trim() || '0' })),
+      returns: returnLines.map((l) => {
+        const lot = returnLots[l.order_material_id!]
+        const recovered = Number(lot?.recovered?.trim() || 0) > 0 ? lot!.recovered.trim() : null
+        return { order_material_id: l.order_material_id!, batch_number: l.track_batches ? lot?.batch.trim() || null : null,
+          expiry_date: l.track_batches ? lot?.expiry || null : null, recovered_from_rejected: recovered, recovery_reason: recovered ? lot!.reason.trim() : null }
+      }),
     }
     setBusy(true)
     try {
@@ -227,7 +251,8 @@ export function CompleteProductionDialog({ order, lines, mode, onClose, onDone }
       } else {
         const r = await completeProductionV2(order.id, data, request.key)
         request.renew()
-        onDone(`${order.production_order_number} completed: ${formatQty(r.accepted, order.unit)} accepted into stock${Number(r.rejected) > 0 ? `, ${formatQty(r.rejected)} rejected` : ''}${Number(r.wastage) > 0 ? `, ${formatQty(r.wastage)} wasted` : ''} (${r.receipt_number}).`, r.warnings ?? [])
+        const back = (r.returned ?? []).map((x) => `${formatQty(x.quantity, x.unit)} ${x.sku}${x.kind === 'REJECTED_RECOVERY' ? ' (from rejected)' : ''}`).join(', ')
+        onDone(`${order.production_order_number} completed: ${formatQty(r.accepted, order.unit)} accepted into stock${Number(r.rejected) > 0 ? `, ${formatQty(r.rejected)} rejected` : ''}${Number(r.wastage) > 0 ? `, ${formatQty(r.wastage)} wasted` : ''} (${r.receipt_number}).${back ? ` Returned to inventory: ${back}.` : ''}`, r.warnings ?? [])
       }
     } catch (e) { setError(describeDataError(e)); setBusy(false) }
   }
@@ -306,6 +331,40 @@ export function CompleteProductionDialog({ order, lines, mode, onClose, onDone }
                   })}</TableBody>
                 </Table>
               </div>
+              {returnLines.length > 0 && (
+                <div className="rounded-lg border px-3 py-2 text-sm" data-testid="cp-returned">
+                  <p className="font-medium">Returned to inventory on completion (Subtract / Return to Inventory)</p>
+                  <p className="text-xs text-muted-foreground">Not consumed. Their BOM quantity for the accepted quantity is added back to the production location's stock at their inventory cost, and deducted from the finished goods cost. Rejected units are not counted unless you record what was physically recovered from them.</p>
+                  <ul className="mt-1 space-y-0.5">
+                    {returnLines.map((l) => {
+                      const q = returnedQuantity(l.quantity_per_unit, Math.max((Number(actual) || 0) - (Number(rejected) || 0), 0), l.unit)
+                      const lot = returnLots[l.order_material_id!] ?? { batch: '', expiry: '', recovered: '', reason: '' }
+                      const setLot = (patch: Partial<{ batch: string; expiry: string; recovered: string; reason: string }>) => setReturnLots((m) => ({ ...m, [l.order_material_id!]: { ...lot, ...patch } }))
+                      const rej = Number(rejected) || 0
+                      const recoveredNow = Number(lot.recovered) > 0
+                      return <li key={l.order_material_id} className="space-y-1">
+                        <div className="flex justify-between gap-2"><span><span className="font-medium">{l.sku}</span> {l.product_name}</span>
+                          <span className="tabular-nums" data-testid={`cp-returned-${l.sku}`}>+{formatQty(q, l.unit)}</span></div>
+                        {l.track_batches && (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="space-y-1"><Label htmlFor={`cp-ret-batch-${l.sku}`} className="text-xs">Batch</Label>
+                              <Input id={`cp-ret-batch-${l.sku}`} maxLength={50} placeholder={order.production_order_number} value={lot.batch} onChange={(e) => setLot({ batch: e.target.value })} /></div>
+                            <div className="space-y-1"><Label htmlFor={`cp-ret-expiry-${l.sku}`} className="text-xs">Expiry date{l.track_expiry ? ' (required)' : ''}</Label>
+                              <Input id={`cp-ret-expiry-${l.sku}`} type="date" min={date} value={lot.expiry} onChange={(e) => setLot({ expiry: e.target.value })} /></div>
+                          </div>
+                        )}
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="space-y-1"><Label htmlFor={`cp-ret-rec-${l.sku}`} className="text-xs">Recovered from rejected units{rej > 0 ? ` (max ${formatQty(maxRecoverable(l.quantity_per_unit, rej), l.unit)})` : ''}</Label>
+                            <Input id={`cp-ret-rec-${l.sku}`} inputMode={qtyInputMode(l.unit)} placeholder="0" disabled={rej <= 0} value={lot.recovered}
+                              onChange={(e) => setLot({ recovered: e.target.value })} /></div>
+                          {recoveredNow && <div className="space-y-1"><Label htmlFor={`cp-ret-reason-${l.sku}`} className="text-xs">Recovery reason (required)</Label>
+                            <Input id={`cp-ret-reason-${l.sku}`} maxLength={500} value={lot.reason} onChange={(e) => setLot({ reason: e.target.value })} /></div>}
+                        </div>
+                      </li>
+                    })}
+                  </ul>
+                </div>
+              )}
               <div className="space-y-1"><Label htmlFor="cp-remarks">Remarks</Label><Textarea id="cp-remarks" rows={2} maxLength={1000} value={remarks} onChange={(e) => setRemarks(e.target.value)} /></div>
             </>
           )}

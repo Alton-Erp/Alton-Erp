@@ -1653,6 +1653,8 @@ let GRN_COST_CONFIRMED = true
 // matches lookup is unknown); SMOKE_SOD = the inventory policy's segregation of duties.
 let OPENING_ADDITIVE = false
 let SMOKE_SOD = true
+/** A Subtract / Return to Inventory line in the V2 order requirements (set by its completion step only). */
+let V2_RETURN_LINE = false
 /** Extra rows in the stock register (set by the product image step only). */
 let STOCK_POSITION_EXTRA = 0
 
@@ -2832,11 +2834,16 @@ const api = http.createServer((req, res) => {
             warnings: ['MOCK-CLAY: short by 5 KG. Purchase 5 KG (only the stock available was reserved).'] })
         case 'production_order_v2_requirements':
           return send(res, 200, [
+            ...(V2_RETURN_LINE ? [{ order_material_id: 'pm3', component_product_id: 'p91', line_no: 3, sku: 'MOCK-MOULD', product_name: 'Mock mould insert', product_type: 'COMPONENT',
+              source_type: 'IN_HOUSE', unit: 'PCS', quantity_per_unit: 2, wastage_percentage: 0, base_quantity: 20, required: 20, issued: 0, reserved: 0, available: 0, shortage: 0,
+              return_to_stock: true, returned: 0, track_batches: true, track_expiry: true }] : []),
             { order_material_id: 'pm1', component_product_id: 'p3', line_no: 1, sku: 'MOCK-CLAY', product_name: 'Mock ceramic body', product_type: 'RAW_MATERIAL', source_type: 'PURCHASED', unit: 'KG', quantity_per_unit: 2.5, wastage_percentage: 0, base_quantity: 25, required: 25, issued: 25, reserved: 0, available: 30, shortage: 0 },
             { order_material_id: 'pm2', component_product_id: 'p4', line_no: 2, sku: 'MOCK-GLZ', product_name: 'Mock glaze', product_type: 'RAW_MATERIAL', source_type: 'PURCHASED', unit: 'KG', quantity_per_unit: 0.2, wastage_percentage: 10, base_quantity: 2, required: 2.2, issued: 0, reserved: 2.2, available: 10, shortage: 0 },
           ])
         case 'production_order_v2_complete':
           return send(res, 200, { order_id: body.p_order_id, production_order_number: 'PRD-000001', receipt_number: 'FGR-000010', accepted: 9, rejected: 1, wastage: 0, unit: 'PCS', unit_cost: 812.5,
+            ...(V2_RETURN_LINE ? { returned: [{ sku: 'MOCK-MOULD', kind: 'ACCEPTED_OUTPUT', quantity: 16, unit: 'PCS', transaction_number: 'TXN-000042' },
+              { sku: 'MOCK-MOULD', kind: 'REJECTED_RECOVERY', quantity: 3, unit: 'PCS', transaction_number: 'TXN-000043' }] } : {}),
             transaction_numbers: ['TXN-000040', 'TXN-000041'], warnings: ['MOCK-GLZ: consumed 2.5 KG, standard for this output is 2.2 (0.3 extra recorded as material wastage).'] })
         case 'production_order_v2_correct':
           return send(res, 200, { status: 'COMPLETED', reversal_numbers: ['TXN-000050'], completion: { receipt_number: 'FGR-000011', accepted: 10 }, warnings: [] })
@@ -4965,6 +4972,46 @@ await step('complete production: actual output, rejected and actual consumption 
     && c.p_data.materials.find((m) => m.order_material_id === 'pm2').quantity === '2.5' && /^[0-9a-f-]{36}$/.test(c.p_idempotency_key), JSON.stringify(c))
 })
 
+await step('complete production: Subtract / Return to Inventory — not in consumption; accepted-only estimate; recovery from rejected units limited, with reason; batch and expiry required', async () => {
+  V2_RETURN_LINE = true
+  const callsAtStart = rpcCalls('production_order_v2_complete').length
+  try {
+    await goto('/production/orders/po1')
+    await waitFor(bodyHas('Complete production'), 'order page')
+    await waitFor(`!!document.querySelector('[data-testid="return-to-stock-MOCK-MOULD"]')`, 'requirements mark the returned line')
+    await click('button', 'Complete production')
+    await waitFor(`!!document.querySelector('[data-testid=cp-returned]')`, 'returned section in the dialog')
+    assert(!(await evaluate(`!!document.querySelector('input[aria-label="MOCK-MOULD consumed"]')`)), 'returned line offered for consumption')
+    await fill('#cp-actual', '10')
+    await fill('#cp-rej', '2')
+    await waitFor(`document.querySelector('[data-testid="cp-returned-MOCK-MOULD"]')?.innerText === '+16 PCS'`, 'estimate: 8 accepted × 2 = 16 (rejected not counted)')
+    await waitFor(`[...document.querySelectorAll('label')].some((l) => l.innerText.includes('Recovered from rejected units (max 4 PCS)'))`, 'recovery maximum: 2 per unit × 2 rejected')
+    await fill('#cp-ret-rec-MOCK-MOULD', '5')
+    await click('[role=dialog] button[type=submit]')
+    await waitFor(bodyHas('at most 4 PCS can be recovered from 2 rejected units'), 'over the maximum refused')
+    await fill('#cp-ret-rec-MOCK-MOULD', '1.5')
+    await click('[role=dialog] button[type=submit]')
+    await waitFor(bodyHas('must be whole PCS'), 'whole pieces')
+    await fill('#cp-ret-rec-MOCK-MOULD', '3')
+    await waitFor(`!!document.querySelector('#cp-ret-reason-MOCK-MOULD')`, 'reason field appears')
+    await click('[role=dialog] button[type=submit]')
+    await waitFor(bodyHasAll('enter the reason for recovering components', 'MOCK-MOULD tracks expiry: enter the expiry date'), 'reason and expiry required')
+    assert(rpcCalls('production_order_v2_complete').length === callsAtStart, 'posted despite errors')
+    await fill('#cp-ret-reason-MOCK-MOULD', 'Inserts recovered from cracked basins')
+    await fill('#cp-ret-batch-MOCK-MOULD', 'MLD-7')
+    await fill('#cp-ret-expiry-MOCK-MOULD', '2099-12-31')
+    const before = rpcCalls('production_order_v2_complete').length
+    await click('[role=dialog] button[type=submit]')
+    await waitFor(bodyHas('Returned to inventory: 16 PCS MOCK-MOULD, 3 PCS MOCK-MOULD (from rejected)'), 'completed with the returned components listed')
+    const c = rpcCalls('production_order_v2_complete').slice(before).at(-1).body
+    const ret = c.p_data.returns.find((x) => x.order_material_id === 'pm3')
+    assert(ret && ret.recovered_from_rejected === '3' && ret.recovery_reason === 'Inserts recovered from cracked basins' && ret.batch_number === 'MLD-7' && ret.expiry_date === '2099-12-31'
+      && !c.p_data.materials.some((m) => m.order_material_id === 'pm3'), JSON.stringify(c.p_data))
+  } finally {
+    V2_RETURN_LINE = false
+  }
+})
+
 await step('correct production: needs a reason; reverses and re-posts in one call', async () => {
   await goto('/production/orders/po1')
   await waitFor(bodyHas('Correct production'), 'order page')
@@ -5300,6 +5347,52 @@ await step('BOM tools 3c: Generate multiple — Add Components from Existing BOM
     || /rpc\/(production_save_bom|production_bom_|bom_change|bom_version_details_save|inventory_)/.test(r.path))
   assert(writes.length === 0, JSON.stringify(writes.map((w) => w.method + ' ' + w.path)))
   assert(JSON.stringify(tables.bom_item_list) === itemsBefore && JSON.stringify(tables.bom_list_v2) === bomsBefore, 'source BOM data changed')
+})
+
+await step('BOM tools 3d: Generate multiple — Subtract / Return to Inventory per component: unchecked by default, set per line and per product, shown in the preview, saved with each component, not a material cost', async () => {
+  const [clay, glaze] = [products.find((x) => x.id === 'p3'), products.find((x) => x.id === 'p4')]
+  const before = [clay.standard_cost, glaze.standard_cost]
+  clay.standard_cost = 40
+  glaze.standard_cost = 400
+  try {
+    await goto('/production/boms/generate?source=bom1')
+    await waitFor(`!!document.querySelector('#gen-name-1') && !!document.querySelector('#gen-name-2')`, 'rows')
+    await fill('#gen-name-1', 'Basin returnable')
+    await fill('#gen-sku-1', 'BR-1')
+    await fill('#gen-name-2', 'Basin plain')
+    await fill('#gen-sku-2', 'BR-2')
+    await click('[data-testid=gen-edit-1]')
+    await waitFor(`!!document.querySelector('#gen1-return-2')`, 'checkbox per component row')
+    assert(await evaluate(`!document.querySelector('#gen1-return-1').checked && !document.querySelector('#gen1-return-2').checked
+      && document.querySelector('[data-testid=gen1-return-label-2]').innerText === 'Consumed'
+      && [...document.querySelectorAll('th')].some((t) => t.innerText.includes('Subtract / Return to Inventory'))`), 'not unchecked by default / no column')
+    // Cost before: 2.5 KG clay × 40 = 100 + 0.2 KG glaze × 1.1 × 400 = 88 → 188.
+    await waitFor(`document.querySelector('[data-testid=gen-summary-1]')?.innerText.includes('188.00')`, 'cost with both components')
+    await click('#gen1-return-2')
+    await waitFor(`document.querySelector('#gen1-return-2').checked && document.querySelector('[data-testid=gen1-return-label-2]').innerText === 'Returned to inventory on completion'`, 'line 2 marked')
+    assert(await evaluate(`!document.querySelector('#gen1-return-1').checked`), 'line 1 changed too')
+    await waitFor(`document.querySelector('[data-testid=gen-summary-1]')?.innerText.includes('100.00')`, 'a returned component is not a material cost (188 → 100)')
+    assert(await evaluate(`document.querySelector('[data-testid=gen-summary-1]').innerText.includes('1 changed')`), 'counted as a change against the base')
+    // Product 2 keeps its own (default) settings.
+    await click('[data-testid=gen-edit-2]')
+    await waitFor(`!!document.querySelector('#gen2-return-2')`, 'product 2 rows')
+    assert(await evaluate(`!document.querySelector('#gen2-return-1').checked && !document.querySelector('#gen2-return-2').checked`), 'product 2 affected by product 1')
+    assert(await evaluate(`[...document.querySelectorAll('[data-testid=gen-preview] li')].some((li) => li.innerText.includes('MOCK-GLZ') && li.innerText.includes('returned to inventory'))`), 'preview shows the setting')
+    await click('[data-testid=gen-save]')
+    await waitFor(`!!document.querySelector('[data-testid=gen-confirm]')`, 'confirmation')
+    await click('[data-testid=gen-confirm-save]')
+    await waitFor(`document.querySelector('[data-testid=gen-result]')?.innerText.includes('2 draft BOMs created')`, 'saved')
+    const c = rpcCalls('bom_create_similar_products').at(-1).body
+    const flagsOf = (e) => e.items.map((x) => `${x.component_product_id}:${x.return_to_stock}`).join(',')
+    assert(flagsOf(c.p_products[0]) === 'p3:false,p4:true' && flagsOf(c.p_products[1]) === 'p3:false,p4:false', JSON.stringify(c.p_products.map((e) => e.items)))
+    // The saved BOM page shows the setting per line (mock items have none → unchecked), read-only for an approved version.
+    await goto('/production/boms/bom1')
+    await waitFor(`!!document.querySelector('[data-testid=bom-return-1]')`, 'BOM page shows the setting')
+    assert(await evaluate(`[...document.querySelectorAll('input[aria-label^="Subtract / Return to Inventory line"]')].every((x) => !x.checked)`), 'BOM page setting')
+  } finally {
+    clay.standard_cost = before[0]
+    glaze.standard_cost = before[1]
+  }
 })
 
 await step('Charts: Inventory by Category with 5, 15, 30, 50 and 100 categories, long names, large and small values, desktop and phone widths; no overlap, Show all, table view, drill-down; GST-exclusive wording', async () => {

@@ -30,9 +30,9 @@ describe('copying a template BOM into a product', () => {
   it('keeps quantities, units, wastage, remarks, source and supplier', () => {
     const { lines } = applyTemplateLines([], source, 'replace')
     assert.deepEqual(itemsFromLines(lines), [
-      { component_product_id: 'c1', quantity_required: 3, unit: 'KG', wastage_percentage: 5, notes: 'Two coats', source_type: 'PURCHASED', preferred_supplier_id: 's1' },
-      { component_product_id: 'c2', quantity_required: 2, unit: 'PCS', wastage_percentage: 0, notes: null, source_type: null, preferred_supplier_id: null },
-      { component_product_id: 'c3', quantity_required: 1, unit: 'PCS', wastage_percentage: 0, notes: 'Printed', source_type: null, preferred_supplier_id: null },
+      { component_product_id: 'c1', quantity_required: 3, unit: 'KG', wastage_percentage: 5, notes: 'Two coats', source_type: 'PURCHASED', preferred_supplier_id: 's1', return_to_stock: false },
+      { component_product_id: 'c2', quantity_required: 2, unit: 'PCS', wastage_percentage: 0, notes: null, source_type: null, preferred_supplier_id: null, return_to_stock: false },
+      { component_product_id: 'c3', quantity_required: 1, unit: 'PCS', wastage_percentage: 0, notes: 'Printed', source_type: null, preferred_supplier_id: null, return_to_stock: false },
     ])
   })
   it('the copies are independent objects with new keys (nothing shared with the template lines)', () => {

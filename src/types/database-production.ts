@@ -85,6 +85,8 @@ export type BomItemRow = {
   created_at: string
   source_type: 'IN_HOUSE' | 'OUTSOURCED' | 'PURCHASED' | null
   preferred_supplier_id: string | null
+  /** Subtract / Return to Inventory (migration 20261231091100); absent before it. */
+  return_to_stock?: boolean
 }
 
 export type BomItemListRow = BomItemRow & {
@@ -162,6 +164,8 @@ export type OrderMaterialRow = {
   base_quantity: number
   planned_quantity: number
   issued_quantity: number
+  /** Subtract / Return to Inventory (migration 20261231091100). */
+  return_to_stock?: boolean
 }
 
 export type ConsumptionRow = {

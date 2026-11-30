@@ -22,6 +22,7 @@ export const TRANSACTION_TYPE_LABELS: Record<string, string> = {
   REVERSAL: 'Reversal',
   PRODUCTION_ISSUE: 'Issued to production',
   PRODUCTION_RECEIPT: 'Production output',
+  PRODUCTION_COMPONENT_RETURN: 'Returned from production',
   SUBCONTRACT_CONSUMPTION: 'Used by outside processor',
   SUBCONTRACT_RECEIPT: 'Outsourced receipt',
 }

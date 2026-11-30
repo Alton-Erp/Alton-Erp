@@ -29,6 +29,12 @@ export interface V2Line {
   reserved: number
   available: number
   shortage: number
+  /** Subtract / Return to Inventory (migration 20261231091100): not consumed; credited to stock with the output. */
+  return_to_stock?: boolean
+  /** Quantity already credited back for this line (posted credits). */
+  returned?: number
+  track_batches?: boolean
+  track_expiry?: boolean
 }
 
 export interface V2Preview {
@@ -49,6 +55,8 @@ export interface CompletionData {
   expiry_date?: string | null
   rejected_location_id?: string | null
   materials?: { order_material_id: string; quantity: string }[]
+  /** Subtract / Return to Inventory lines of batch-tracked components: batch (default: the order number) and expiry (required when tracked). */
+  returns?: { order_material_id: string; batch_number: string | null; expiry_date: string | null; recovered_from_rejected?: string | null; recovery_reason?: string | null }[]
 }
 
 export interface CompletionResult {
@@ -62,6 +70,12 @@ export interface CompletionResult {
   unit_cost: number | null
   transaction_numbers: string[]
   warnings: string[]
+  /** Components marked Subtract / Return to Inventory credited to stock by this completion (migration 20261231091100). */
+  returned?: { sku: string; kind?: 'ACCEPTED_OUTPUT' | 'REJECTED_RECOVERY'; quantity: number; unit: string; unit_cost?: number | null; value?: number | null;
+    valuation_source?: string; needs_review?: boolean; transaction_number: string }[]
+  /** Material cost consumed and the recovered component value deducted from the finished goods (migration 20261231091100). */
+  consumed_material_cost?: number | null
+  recovered_component_value?: number | null
 }
 
 export interface SaveData {

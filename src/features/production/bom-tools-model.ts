@@ -98,9 +98,14 @@ export interface EditorLine {
   source: string
   /** '' = the component's preferred supplier. */
   supplierId: string
+  /**
+   * Subtract / Return to Inventory (migration 20261231091100): the component is not consumed by production; its BOM quantity for
+   * the quantity produced is added to stock when output is recorded. Unchecked by default.
+   */
+  returnToStock: boolean
 }
 
-export const newLine = (wastage = '0'): EditorLine => ({ key: crypto.randomUUID(), product: null, quantity: '', wastage, notes: '', source: '', supplierId: '' })
+export const newLine = (wastage = '0'): EditorLine => ({ key: crypto.randomUUID(), product: null, quantity: '', wastage, notes: '', source: '', supplierId: '', returnToStock: false })
 
 /** A line whose component was cleared (× on the line): same position and key, empty component, default quantity and wastage, no remarks. */
 export const clearLineComponent = (line: EditorLine, wastage = '0'): EditorLine => ({ ...newLine(wastage), key: line.key })
@@ -109,6 +114,7 @@ export const clearLineComponent = (line: EditorLine, wastage = '0'): EditorLine 
 export function linesFromItems(items: {
   component_product_id: string; sku: string; product_name: string; unit?: string; inventory_unit?: string | null
   quantity_required: number | string; wastage_percentage: number | string; notes: string | null; source_type?: string | null; preferred_supplier_id?: string | null
+  return_to_stock?: boolean | null
 }[]): EditorLine[] {
   return items.map((i) => ({
     key: crypto.randomUUID(),
@@ -118,6 +124,7 @@ export function linesFromItems(items: {
     notes: i.notes ?? '',
     source: i.source_type ?? '',
     supplierId: i.preferred_supplier_id ?? '',
+    returnToStock: i.return_to_stock === true,
   }))
 }
 
@@ -244,6 +251,7 @@ export function itemsFromLines(lines: EditorLine[]) {
     notes: l.notes.trim() || null,
     source_type: l.source || null,
     preferred_supplier_id: l.supplierId || null,
+    return_to_stock: l.returnToStock === true,
   }))
 }
 
@@ -255,7 +263,7 @@ export function lineChanges(source: EditorLine[], current: EditorLine[]): { adde
   const removed = [...s.values()].filter((l) => !c.has(l.product!.product_id)).map((l) => l.product!.sku)
   const changed = [...c.values()].filter((l) => {
     const o = s.get(l.product!.product_id)
-    return o && (Number(o.quantity) !== Number(l.quantity) || Number(o.wastage || 0) !== Number(l.wastage || 0))
+    return o && (Number(o.quantity) !== Number(l.quantity) || Number(o.wastage || 0) !== Number(l.wastage || 0) || Boolean(o.returnToStock) !== Boolean(l.returnToStock))
   }).map((l) => l.product!.sku)
   return { added, removed, changed }
 }
@@ -267,7 +275,9 @@ export interface CompareBom {
   id: string
   label: string
   output_quantity: number | string
-  items: { component_product_id: string; sku: string; product_name: string; unit: string; quantity_required: number | string; wastage_percentage: number | string }[]
+  items: { component_product_id: string; sku: string; product_name: string; unit: string; quantity_required: number | string; wastage_percentage: number | string
+    /** Subtract / Return to Inventory: not consumed, so not part of the material cost. */
+    return_to_stock?: boolean | null }[]
 }
 
 export type CompareState = 'SAME' | 'ADDED' | 'REMOVED' | 'CHANGED' | 'BASE' | 'ABSENT'
@@ -322,7 +332,7 @@ export function compareBoms(boms: CompareBom[], unitCost: (productId: string) =>
       if (!it) return { perUnit: null, wastage: null, cost: null, state: 'ABSENT' }
       const w = num(it.wastage_percentage) ?? 0
       const perUnit = roundTo(Number(it.quantity_required) / out, 6)
-      return { perUnit, wastage: w, cost: cost === null ? null : roundTo((Number(it.quantity_required) * (1 + w / 100) * cost) / out, 4), state: 'SAME' }
+      return { perUnit, wastage: w, cost: cost === null || it.return_to_stock ? null : roundTo((Number(it.quantity_required) * (1 + w / 100) * cost) / out, 4), state: 'SAME' }
     })
     const base = cells[0]
     cells.forEach((c, i) => {
@@ -335,7 +345,7 @@ export function compareBoms(boms: CompareBom[], unitCost: (productId: string) =>
     const differs = present.length !== cells.length || present.some((c) => c.perUnit !== present[0].perUnit || c.wastage !== present[0].wastage)
     return { component_product_id: id, ...info.get(id)!, unitCost: cost, cells, differs }
   })
-  const totals = boms.map((b) => bomCost(b.items.map((i) => ({ quantity: i.quantity_required, wastage: i.wastage_percentage, unitCost: unitCost(i.component_product_id) })), b.output_quantity))
+  const totals = boms.map((b) => bomCost(b.items.filter((i) => !i.return_to_stock).map((i) => ({ quantity: i.quantity_required, wastage: i.wastage_percentage, unitCost: unitCost(i.component_product_id) })), b.output_quantity))
   const base = totals[0]?.complete ? totals[0].perUnit : null
   return {
     rows,

@@ -56,7 +56,7 @@ describe('Component editor rules (same as the BOM editor and the database)', () 
   })
   it('lines become BOM / template items in the inventory unit', () => {
     const items = itemsFromLines([line('a', 'A', '2', '1.5', 'KG'), newLine()])
-    assert.deepEqual(items, [{ component_product_id: 'a', quantity_required: 2, unit: 'KG', wastage_percentage: 1.5, notes: null, source_type: null, preferred_supplier_id: null }])
+    assert.deepEqual(items, [{ component_product_id: 'a', quantity_required: 2, unit: 'KG', wastage_percentage: 1.5, notes: null, source_type: null, preferred_supplier_id: null, return_to_stock: false }])
   })
   it('a line whose component was cleared (quantity still typed) is skipped, never a crash', () => {
     const cleared = { ...line('a', 'A', '2'), product: null }
@@ -74,7 +74,7 @@ describe('Component editor rules (same as the BOM editor and the database)', () 
     const ls = linesFromItems([{ component_product_id: 'a', sku: 'A', product_name: 'Alpha', inventory_unit: 'KG', quantity_required: 2.5, wastage_percentage: 3, notes: 'x', source_type: 'PURCHASED', preferred_supplier_id: 's' }])
     assert.equal(ls[0].quantity, '2.5')
     assert.equal(ls[0].product?.base_unit, 'KG')
-    assert.deepEqual(itemsFromLines(ls)[0], { component_product_id: 'a', quantity_required: 2.5, unit: 'KG', wastage_percentage: 3, notes: 'x', source_type: 'PURCHASED', preferred_supplier_id: 's' })
+    assert.deepEqual(itemsFromLines(ls)[0], { component_product_id: 'a', quantity_required: 2.5, unit: 'KG', wastage_percentage: 3, notes: 'x', source_type: 'PURCHASED', preferred_supplier_id: 's', return_to_stock: false })
   })
   it('changes from the source: added, removed, quantity / wastage changed (replace = removed + added)', () => {
     const src = [line('a', 'A', '1'), line('b', 'B', '2'), line('c', 'C', '1')]

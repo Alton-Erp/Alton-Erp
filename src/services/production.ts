@@ -194,6 +194,8 @@ export interface BomItemInput {
   source_type?: string | null
   /** null = the component's preferred supplier. */
   preferred_supplier_id?: string | null
+  /** Subtract / Return to Inventory; omitted = keep the value the component already has on this BOM (false for a new one). */
+  return_to_stock?: boolean
 }
 
 export const saveBom = (

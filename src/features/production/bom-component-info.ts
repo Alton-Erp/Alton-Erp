@@ -14,7 +14,8 @@ export function useComponentInfo(lines: EditorLine[]) {
 
 /** Material cost of the lines with the components' Product Master Cost. */
 export function linesCost(lines: EditorLine[], output: string | number, info: Map<string, ComponentInfo>): BomCost {
-  const filled = lines.filter((l) => l.product)
+  // Subtract / Return to Inventory lines are not consumed, so they are not part of the material cost.
+  const filled = lines.filter((l) => l.product && !l.returnToStock)
   return bomCost(filled.map((l) => ({ quantity: l.quantity, wastage: l.wastage || 0, unitCost: info.get(l.product!.product_id)?.unit_cost ?? null })), output)
 }
 

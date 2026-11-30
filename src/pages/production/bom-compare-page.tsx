@@ -44,7 +44,8 @@ export default function BomComparePage() {
     const { boms, info } = data.data
     return compareBoms(boms.map(({ bom, items }) => ({
       id: bom.id, label: `${bom.bom_code} v${bom.version}`, output_quantity: bom.output_quantity,
-      items: items.map((i) => ({ component_product_id: i.component_product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, quantity_required: i.quantity_required, wastage_percentage: i.wastage_percentage })),
+      items: items.map((i) => ({ component_product_id: i.component_product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, quantity_required: i.quantity_required, wastage_percentage: i.wastage_percentage,
+        return_to_stock: i.return_to_stock === true })),
     })), (id) => info.get(id)?.unit_cost ?? null)
   }, [data.data])
   const boms = data.data?.boms ?? []

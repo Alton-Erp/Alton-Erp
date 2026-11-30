@@ -33,11 +33,11 @@ export function BomComponentEditor({ lines, onChange, output, outputUnit, output
   const cost = linesCost(lines, output, info)
   const update = (key: string, patch: Partial<EditorLine>) => onChange(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   // cost.lines follows the lines that have a component, in order.
-  const costByKey = new Map(lines.filter((l) => l.product).map((l, i) => [l.key, cost.lines[i]]))
+  const costByKey = new Map(lines.filter((l) => l.product && !l.returnToStock).map((l, i) => [l.key, cost.lines[i]]))
   return (
     <div data-testid={testId}>
       <div className="overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[960px] text-sm" aria-label="Components">
+        <table className="w-full min-w-[1080px] text-sm" aria-label="Components">
           <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
             <tr>
               <th className="w-8 px-2 py-2">#</th>
@@ -48,6 +48,7 @@ export function BomComponentEditor({ lines, onChange, output, outputUnit, output
               <th className="px-2 py-2 text-right">Unit cost</th>
               <th className="w-32 px-2 py-2 text-right">Required qty</th>
               <th className="w-24 px-2 py-2 text-right">Wastage %</th>
+              <th className="w-32 px-2 py-2" title="Not consumed by production; its BOM quantity for the quantity produced is added to inventory when production is completed.">Subtract / Return to Inventory</th>
               <th className="px-2 py-2 text-right">Est. line cost</th>
               <th className="w-10 px-2 py-2"><span className="sr-only">Remove</span></th>
             </tr>
@@ -92,7 +93,17 @@ export function BomComponentEditor({ lines, onChange, output, outputUnit, output
                     <Input id={`${idPrefix}-waste-${n}`} aria-label={`Wastage line ${n}`} inputMode="decimal" className="text-right" value={l.wastage}
                       disabled={!editable} onChange={(e) => update(l.key, { wastage: e.target.value })} />
                   </td>
-                  <td className="px-2 py-2 pt-4 text-right tabular-nums" data-testid={`${idPrefix}-linecost-${n}`}>{lineCost?.batchCost === null || !lineCost ? '—' : formatCost(lineCost.batchCost)}</td>
+                  <td className="px-2 py-2 pt-3">
+                    <label className="flex items-start gap-2 text-xs">
+                      <input type="checkbox" className="mt-0.5 size-4" id={`${idPrefix}-return-${n}`} checked={l.returnToStock} disabled={!editable || !l.product}
+                        aria-label={`Subtract / Return to Inventory line ${n}`} onChange={(e) => update(l.key, { returnToStock: e.target.checked })} />
+                      <span className={l.returnToStock ? 'font-medium text-foreground' : 'text-muted-foreground'} data-testid={`${idPrefix}-return-label-${n}`}>
+                        {l.returnToStock ? 'Returned to inventory on completion' : 'Consumed'}
+                      </span>
+                    </label>
+                  </td>
+                  <td className="px-2 py-2 pt-4 text-right tabular-nums" data-testid={`${idPrefix}-linecost-${n}`}
+                    title={l.returnToStock ? 'Returned to inventory: not consumed, so not a material cost' : undefined}>{lineCost?.batchCost === null || !lineCost ? '—' : formatCost(lineCost.batchCost)}</td>
                   <td className="px-2 py-2 pt-2.5">
                     {editable && (
                       <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove line ${n}`}
@@ -111,6 +122,7 @@ export function BomComponentEditor({ lines, onChange, output, outputUnit, output
           : <span />}
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
           <Info className="size-3.5" /> Quantities are per {output || '…'} {outputUnit ?? 'unit(s)'} of output, in each component's inventory unit. To replace a component, clear it with × and choose another; the bin removes the whole line.
+          {' '}Subtract / Return to Inventory: the component is not consumed; its quantity for the quantity produced is added back to inventory when production is completed.
         </p>
       </div>
     </div>
