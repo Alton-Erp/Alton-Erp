@@ -6,7 +6,8 @@
  */
 import type { Json } from './database'
 
-export type BomStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'ARCHIVED'
+/** INACTIVE (migration 20261231091200): a deactivated approved version — not used for new production, can be reactivated. */
+export type BomStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'ARCHIVED' | 'INACTIVE'
 export type ProductionStatus =
   | 'DRAFT'
   | 'PENDING_APPROVAL'

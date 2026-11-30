@@ -61,6 +61,20 @@ interface DataTableProps<T> {
    * columns do not show). While the box holds this same text the rows are shown as returned, not filtered again.
    */
   serverQuery?: string
+  /**
+   * Row selection: a checkbox per row and one in the header (this page; indeterminate when partly selected). A bar shows the
+   * number selected, offers to select every row matching the current search and filters (all pages) and to clear the selection,
+   * and holds `actions` (e.g. bulk buttons). Selection is by row id and kept across pages, sorting and searching.
+   */
+  selection?: {
+    selected: ReadonlySet<string>
+    onChange: (next: Set<string>) => void
+    /** Plural noun for the bar, e.g. "BOMs". */
+    noun?: string
+    /** Accessible name of a row's checkbox. */
+    rowLabel?: (row: T) => string
+    actions?: ReactNode
+  }
 }
 
 const ALIGN: Record<NonNullable<DataTableColumn<unknown>['align']>, string> = {
@@ -90,6 +104,7 @@ export function DataTable<T>({
   onQueryChange,
   searching = false,
   serverQuery,
+  selection,
 }: DataTableProps<T>) {
   const [query, setQuery] = useState(initialQuery ?? '')
   // Server search: report the normalised text once typing pauses; never the same text twice in a row.
@@ -127,6 +142,19 @@ export function DataTable<T>({
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const currentPage = Math.min(page, pageCount - 1)
   const rows = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
+
+  const selectedIds = selection?.selected
+  const pageIds = rows.map(getRowId)
+  const matchingIds = filtered.map(getRowId)
+  const pageSelected = selectedIds ? pageIds.filter((id) => selectedIds.has(id)).length : 0
+  const allMatchingSelected = !!selectedIds && matchingIds.length > 0 && matchingIds.every((id) => selectedIds.has(id))
+  const setSelected = (ids: string[], on: boolean) => {
+    if (!selection) return
+    const next = new Set(selection.selected)
+    for (const id of ids) { if (on) next.add(id); else next.delete(id) }
+    selection.onChange(next)
+  }
+  const noun = selection?.noun ?? 'rows'
 
   const updateQuery = (value: string) => {
     setQuery(value)
@@ -166,6 +194,14 @@ export function DataTable<T>({
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
+            {selection && (
+              <TableHead className="w-10">
+                <input type="checkbox" className="size-4 align-middle" aria-label={`Select all ${noun} on this page`} data-testid="select-page"
+                  checked={pageIds.length > 0 && pageSelected === pageIds.length} disabled={pageIds.length === 0}
+                  ref={(el) => { if (el) el.indeterminate = pageSelected > 0 && pageSelected < pageIds.length }}
+                  onChange={(e) => setSelected(pageIds, e.target.checked)} />
+              </TableHead>
+            )}
             {columns.map((column) => {
               const active = sort?.id === column.id
               return (
@@ -198,7 +234,7 @@ export function DataTable<T>({
         <TableBody>
           {emptyContent ? (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={columns.length} className="whitespace-normal p-0">
+              <TableCell colSpan={columns.length + (selection ? 1 : 0)} className="whitespace-normal p-0">
                 {/* Keeps the message in view when a wide table scrolls horizontally on small screens. */}
                 <div className="sticky left-0 max-w-[calc(100vw-2rem)]">{emptyContent}</div>
               </TableCell>
@@ -211,7 +247,15 @@ export function DataTable<T>({
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
                 tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => { if (e.key === 'Enter') onRowClick(row) } : undefined}
+                data-state={selectedIds?.has(getRowId(row)) ? 'selected' : undefined}
               >
+                {selection && (
+                  <TableCell className="w-10" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                    <input type="checkbox" className="size-4 align-middle" checked={selectedIds!.has(getRowId(row))}
+                      aria-label={selection.rowLabel ? selection.rowLabel(row) : `Select ${getRowId(row)}`}
+                      onChange={(e) => setSelected([getRowId(row)], e.target.checked)} />
+                  </TableCell>
+                )}
                 {columns.map((column) => (
                   <TableCell key={column.id} className={cn(ALIGN[column.align ?? 'left'], column.className)}>
                     {column.cell(row)}
@@ -266,6 +310,23 @@ export function DataTable<T>({
             </div>
           )}
           {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar}</div>}
+        </div>
+      )}
+
+      {selection && !loading && !error && (
+        <div className="flex flex-col gap-2 border-b bg-surface-muted/40 px-5 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between" data-testid="selection-bar">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span data-testid="selection-count"><span className="font-medium tabular-nums">{selection.selected.size}</span> {noun} selected</span>
+            {pageIds.length > 0 && pageSelected === pageIds.length && !allMatchingSelected && matchingIds.length > pageIds.length && (
+              <button type="button" className="font-medium text-primary hover:underline" data-testid="select-all-matching"
+                onClick={() => setSelected(matchingIds, true)}>Select all {matchingIds.length} matching {noun}</button>
+            )}
+            {allMatchingSelected && matchingIds.length > pageIds.length && <span className="text-muted-foreground">All {matchingIds.length} matching {noun} are selected.</span>}
+            {selection.selected.size > 0 && (
+              <button type="button" className="font-medium text-primary hover:underline" data-testid="clear-selection" onClick={() => selection.onChange(new Set())}>Clear selection</button>
+            )}
+          </div>
+          {selection.actions && <div className="flex flex-wrap items-center gap-2">{selection.actions}</div>}
         </div>
       )}
 

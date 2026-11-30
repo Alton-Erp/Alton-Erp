@@ -7,6 +7,7 @@ export const BOM_STATUS_LABELS: Record<string, string> = {
   APPROVED: 'Approved',
   REJECTED: 'Rejected',
   ARCHIVED: 'Archived',
+  INACTIVE: 'Inactive',
 }
 
 export const PRODUCTION_STATUS_LABELS: Record<string, string> = {

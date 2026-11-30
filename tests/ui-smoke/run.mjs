@@ -2719,6 +2719,31 @@ const api = http.createServer((req, res) => {
           return send(res, 200, mockStatus(mockSearch(tables.production_order_list ?? [], body.p_search), body.p_status))
         case 'outsourcing_order_search':
           return send(res, 200, mockStatus(mockSearch(tables.outsourcing_order_list ?? [], body.p_search), body.p_status))
+        // BOM list bulk Activate / Deactivate (20261231091200).
+        case 'bom_status_counts': {
+          const list = tables.bom_list_v2 ?? []
+          const by = (st) => list.filter((b) => b.status === st).length
+          return send(res, 200, { ALL: list.length, APPROVED: by('APPROVED'), INACTIVE: by('INACTIVE'), DRAFT: by('DRAFT'), PENDING_APPROVAL: by('PENDING_APPROVAL'),
+            REJECTED: by('REJECTED'), ARCHIVED: by('ARCHIVED'), NOT_ARCHIVED: list.length - by('ARCHIVED') })
+        }
+        case 'bom_bulk_status_preview':
+        case 'bom_bulk_status_apply': {
+          const target = body.p_target
+          const lines = body.p_bom_ids.map((id) => {
+            const b = (tables.bom_list_v2 ?? []).find((x) => x.id === id)
+            const base = { bom_id: id, bom_code: b?.bom_code ?? null, version: b?.version ?? null, sku: b?.sku ?? null, product_name: b?.product_name ?? null, status: b?.status ?? null }
+            if (!b) return { ...base, action: 'BLOCKED', reason: 'BOM not found in your company.' }
+            if (b.status === target) return { ...base, action: 'SKIP', reason: target === 'APPROVED' ? 'Already active.' : 'Already inactive.' }
+            if (target === 'INACTIVE' ? b.status === 'APPROVED' : b.status === 'INACTIVE') return { ...base, action: 'UPDATE', reason: null }
+            return { ...base, action: 'BLOCKED', reason: target === 'INACTIVE' ? `Not active (${b.status.toLowerCase().replace('_', ' ')}): only active BOMs can be deactivated.`
+              : `Not approved yet (${b.status.toLowerCase().replace('_', ' ')}): activate it from its BOM page, where it is reviewed and approved.` }
+          })
+          const summary = { update: lines.filter((l) => l.action === 'UPDATE').length, skip: lines.filter((l) => l.action === 'SKIP').length, blocked: lines.filter((l) => l.action === 'BLOCKED').length }
+          if (fn === 'bom_bulk_status_preview') return send(res, 200, { target, lines, summary })
+          if (summary.blocked) return send(res, 400, { code: 'P0001', message: `Nothing was changed: ${summary.blocked} of the selected BOMs cannot be changed.` })
+          for (const l of lines) if (l.action === 'UPDATE') tables.bom_list_v2.find((x) => x.id === l.bom_id).status = target
+          return send(res, 200, { target, batch_id: 'batch-1', updated: summary.update, skipped: summary.skip, lines })
+        }
         case 'global_search':
           return send(res, 200, String(body.p_term).toLowerCase().includes('wc') ? [
             { module: 'Product', id: 'p1', reference: 'MOCK-WC-1', title: 'Mock Closet 1', subtitle: 'Finished good · HSN 6910', link: '/products/p1' },
@@ -5115,6 +5140,69 @@ await step('BOM: new BOM validates and saves components through the RPC', async 
 })
 
 // BOM tools: clone, generate multiple, comparison (migration 20261203090000). BOM templates and "Create similar product" were removed.
+await step('BOM bulk status: row and page selection (indeterminate), select all matching across pages, filtered selection, clear; Deactivate Selected with confirmation and summary; counts refresh', async () => {
+  const saved = tables.bom_list_v2.map((b) => ({ ...b }))
+  for (let i = 1; i <= 25; i++) {
+    tables.bom_list_v2.push({ ...bomRow(`bx${i}`, 1, 'APPROVED', VIEWER_ID), finished_product_id: `pbx${i}`, sku: `MOCK-BX-${String(i).padStart(2, '0')}`,
+      product_name: `Mock BX ${i}`, bom_code: `BOM-BX${String(i).padStart(2, '0')}` })
+  }
+  try {
+    await goto('/production/boms?status=APPROVED')
+    await waitFor(bodyHas('BOM-BX01') && `!!document.querySelector('[data-testid=selection-bar]')`, 'list with selection bar')
+    await waitFor(bodyHasAll('All BOMs (27)', 'Active (26)', 'Inactive (0)'), 'status filters with counts')
+    assert(await evaluate(`document.querySelector('[data-testid=bom-bulk-activate]').disabled && document.querySelector('[data-testid=bom-bulk-deactivate]').disabled`), 'buttons enabled without a selection')
+    // One row: count 1, header indeterminate; the click does not open the BOM.
+    const path0 = await evaluate('location.pathname')
+    await click('input[aria-label="Select BOM-BX01 v1"]')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('1 BOMs selected') && document.querySelector('[data-testid=select-page]').indeterminate`, 'one selected, header indeterminate')
+    assert(await evaluate('location.pathname') === path0, 'row click navigated')
+    assert(!(await evaluate(`document.querySelector('[data-testid=bom-bulk-deactivate]').disabled`)), 'Deactivate Selected disabled with a selection')
+    // Header: the page (20 rows); then every matching row across pages; then clear.
+    await click('[data-testid=select-page]')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('20 BOMs selected') && !!document.querySelector('[data-testid=select-all-matching]')`, 'page selected, offer all matching')
+    await click('[data-testid=select-all-matching]')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('26 BOMs selected') && ${bodyHas('All 26 matching BOMs are selected.')}`, 'all matching across pages')
+    await click('[data-testid=clear-selection]')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('0 BOMs selected')`, 'cleared')
+    // Filtered selection: search narrows to 6 (BX-20..BX-25; SKUs are zero-padded); the header selects them.
+    await fill('input[placeholder^="Search BOM code"]', 'MOCK-BX-2')
+    await waitFor(`[...document.querySelectorAll('input[aria-label^="Select BOM-BX"]')].length === 6`, 'filtered rows')
+    await click('[data-testid=select-page]')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('6 BOMs selected')`, 'filtered selection')
+    // Deactivate with confirmation, summary and refresh.
+    await click('[data-testid=bom-bulk-deactivate]')
+    await waitFor(`document.querySelector('[data-testid=bom-bulk-status-dialog]')?.innerText.includes('Deactivate 6 selected BOMs?') && document.querySelector('[data-testid=bom-bulk-status-summary]')?.innerText.includes('6 will be deactivated')`, 'confirmation with counts')
+    await screenshot('209-bom-bulk-deactivate')
+    await click('[data-testid=bom-bulk-status-confirm]')
+    await waitFor(`document.querySelector('[data-testid=bom-bulk-notice]')?.innerText.includes('6 BOMs deactivated')`, 'success summary')
+    const call = rpcCalls('bom_bulk_status_apply').at(-1).body
+    assert(call.p_target === 'INACTIVE' && call.p_bom_ids.length === 6 && /^[0-9a-f-]{36}$/.test(call.p_idempotency_key), JSON.stringify(call))
+    await waitFor(bodyHasAll('Inactive (6)', 'Active (20)'), 'counts refreshed')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('0 BOMs selected')`, 'selection cleared after the change')
+    // Activate: the blocked case (an approved BOM is skipped, a pending one blocked) cannot be confirmed; deselecting it can.
+    await fill('input[placeholder^="Search BOM code"]', '')
+    await click('button', 'All BOMs (27)')
+    await waitFor(bodyHas('BOM-000001'), 'all BOMs listed')
+    await click('[data-testid=bom-all-versions] button')
+    await waitFor(`!!document.querySelector('input[aria-label="Select BOM-000001 v2"]')`, 'all versions')
+    await click('input[aria-label="Select BOM-000001 v2"]')
+    // The selection is kept while searching: find BX20 (on another page) and add it.
+    await fill('input[placeholder^="Search BOM code"]', 'BOM-BX20')
+    await waitFor(`!!document.querySelector('input[aria-label="Select BOM-BX20 v1"]')`, 'BX20 found')
+    await click('input[aria-label="Select BOM-BX20 v1"]')
+    await waitFor(`document.querySelector('[data-testid=selection-count]').innerText.startsWith('2 BOMs selected')`, 'selection kept across search')
+    await click('[data-testid=bom-bulk-activate]')
+    await waitFor(`!!document.querySelector('[data-testid=bom-bulk-status-blocked]')`, 'blocked list')
+    assert(await evaluate(`document.querySelector('[data-testid=bom-bulk-status-confirm]').disabled && document.querySelector('[data-testid=bom-bulk-status-blocked]').innerText.includes('BOM-000001 v2')`), 'blocked BOM can be confirmed')
+    await click('[data-testid=bom-bulk-status-deselect]')
+    await waitFor(`document.querySelector('[data-testid=bom-bulk-status-summary]')?.innerText.includes('1 will be activated') && !document.querySelector('[data-testid=bom-bulk-status-confirm]').disabled`, 'after deselecting the blocked BOM')
+    await click('[data-testid=bom-bulk-status-confirm]')
+    await waitFor(`document.querySelector('[data-testid=bom-bulk-notice]')?.innerText.includes('1 BOM activated')`, 'activated')
+  } finally {
+    tables.bom_list_v2.splice(0, tables.bom_list_v2.length, ...saved)
+  }
+})
+
 await step('BOM tools 1: the BOM list offers Create New BOM, Generate multiple and Compare (no templates, no similar product); a BOM offers clone, generate and compare', async () => {
   await goto('/production/boms')
   await waitFor(bodyHasAll('BOM-000001', 'Create New BOM', 'Generate multiple', 'Compare BOMs'), 'list actions')

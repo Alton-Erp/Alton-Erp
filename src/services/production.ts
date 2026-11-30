@@ -93,6 +93,42 @@ export async function searchBomTemplates(search: string, limit = 20): Promise<Bo
   return searchRpc<BomListRow>('bom_search', q, 'ACTIVE', limit)
 }
 
+// ---------------------------------------------------------------------------
+// Bulk Activate / Deactivate (migration 20261231091200)
+// ---------------------------------------------------------------------------
+/** APPROVED = activate (inactive → active); INACTIVE = deactivate (active → inactive). */
+export type BomBulkTarget = 'APPROVED' | 'INACTIVE'
+export interface BomBulkStatusLine {
+  bom_id: string
+  bom_code: string | null
+  version: number | null
+  sku: string | null
+  product_name: string | null
+  status: BomStatus | null
+  action: 'UPDATE' | 'SKIP' | 'BLOCKED'
+  reason: string | null
+}
+export interface BomBulkStatusPreview {
+  target: BomBulkTarget
+  lines: BomBulkStatusLine[]
+  summary: { update: number; skip: number; blocked: number }
+}
+export interface BomBulkStatusResult {
+  target: BomBulkTarget
+  batch_id: string
+  updated: number
+  skipped: number
+  lines: BomBulkStatusLine[]
+}
+/** What a bulk status change would do per BOM (changes nothing). */
+export const previewBomBulkStatus = (ids: string[], target: BomBulkTarget) =>
+  rpc<BomBulkStatusPreview>('bom_bulk_status_preview', { p_bom_ids: ids, p_target: target })
+/** All or nothing: refused (nothing changed) when any selected BOM cannot be changed; already-matching BOMs are skipped. */
+export const applyBomBulkStatus = (ids: string[], target: BomBulkTarget, note: string | null, key: string) =>
+  rpc<BomBulkStatusResult>('bom_bulk_status_apply', { p_bom_ids: ids, p_target: target, p_note: note, p_idempotency_key: key })
+/** BOM versions per status (ALL, APPROVED, INACTIVE, DRAFT, PENDING_APPROVAL, REJECTED, ARCHIVED, NOT_ARCHIVED). */
+export const fetchBomStatusCounts = () => rpc<Record<string, number>>('bom_status_counts', {})
+
 export async function fetchBom(id: string): Promise<{ bom: BomListRow; items: BomItemListRow[]; versions: BomListRow[] }> {
   const { data: bom, error } = await db().from('bom_list_v2').select('*').eq('id', id).single()
   if (error) throw error

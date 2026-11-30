@@ -44,7 +44,8 @@ export interface BomVersion {
   bom_code: string
   version: number
   status: string
-  lifecycle: 'DRAFT' | 'PENDING_APPROVAL' | 'REJECTED' | 'ACTIVE' | 'SCHEDULED' | 'SUPERSEDED' | 'ARCHIVED'
+  /** INACTIVE: deactivated version (migration 20261231091200). */
+  lifecycle: 'DRAFT' | 'PENDING_APPROVAL' | 'REJECTED' | 'ACTIVE' | 'SCHEDULED' | 'SUPERSEDED' | 'ARCHIVED' | 'INACTIVE'
   effective_from: string
   effective_to: string | null
   output_quantity: number
@@ -152,7 +153,7 @@ export function compareBomVersions(a: BomVersion, b: BomVersion): { header: Fiel
 }
 
 export const LIFECYCLE_LABELS: Record<BomVersion['lifecycle'], string> = {
-  DRAFT: 'Draft', PENDING_APPROVAL: 'Pending approval', REJECTED: 'Rejected', ACTIVE: 'Active', SCHEDULED: 'Scheduled', SUPERSEDED: 'Superseded', ARCHIVED: 'Archived',
+  DRAFT: 'Draft', PENDING_APPROVAL: 'Pending approval', REJECTED: 'Rejected', ACTIVE: 'Active', SCHEDULED: 'Scheduled', SUPERSEDED: 'Superseded', ARCHIVED: 'Archived', INACTIVE: 'Inactive',
 }
 
 export const versionLabel = (v: Pick<ProductVersion, 'version_no' | 'is_legacy'>) => `v${v.version_no}${v.is_legacy ? ' (legacy baseline)' : ''}`

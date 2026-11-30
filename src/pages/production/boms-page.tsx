@@ -1,4 +1,4 @@
-import { Download, FileSpreadsheet, GitCompareArrows, Layers, Loader2, Network, Plus, RefreshCw } from 'lucide-react'
+import { CircleCheck, CircleSlash, Download, FileSpreadsheet, GitCompareArrows, Layers, Loader2, Network, Plus, RefreshCw } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -17,13 +17,14 @@ import {
 } from '@/features/production/bom-cost-columns'
 import { BOM_IMPORT_FIELDS } from '@/features/production/bom-import'
 import { bomExportRows } from '@/features/production/bom-planning-model'
+import { BomBulkStatusDialog } from '@/features/production/bom-bulk-status-dialog'
 import { BomStatusBadge } from '@/features/production/production-badges'
 import { BOM_SOURCE_LABELS, PRODUCT_TYPE_LABELS, type BomSource, type ProductType } from '@/features/products/product-model'
 import { useAsync } from '@/hooks/use-async'
 import { describeDataError } from '@/lib/errors'
 import { formatDate, formatDateTime, formatNumber, toIsoDate } from '@/lib/format'
 import { fetchBomCosts, recalculateCosts } from '@/services/product-cost'
-import { fetchBomItemsFor, fetchBoms } from '@/services/production'
+import { fetchBomItemsFor, fetchBomStatusCounts, fetchBoms, type BomBulkStatusResult, type BomBulkTarget } from '@/services/production'
 import { fetchSupplierOptions } from '@/services/suppliers'
 import type { BomListRow, BomStatus } from '@/types/database-production'
 import { useUrlEnum } from '@/hooks/use-url-state'
@@ -43,7 +44,15 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const productFilter = searchParams.get('product')
   // Kept in the address, so Back from a record returns to the same tab.
-  const [filter, setFilter] = useUrlEnum<Filter>('status', ['ACTIVE', 'DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'ARCHIVED', 'ALL'], productFilter ? 'ALL' : 'ACTIVE')
+  const [filter, setFilter] = useUrlEnum<Filter>('status', ['ACTIVE', 'DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'INACTIVE', 'REJECTED', 'ARCHIVED', 'ALL'], productFilter ? 'ALL' : 'ACTIVE')
+  const { has } = usePermissions()
+  // Bulk Activate / Deactivate (migration 20261231091200): selected BOM ids, status counts, the dialog and the last result.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [bulkTarget, setBulkTarget] = useState<BomBulkTarget | null>(null)
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null)
+  const [countsRefresh, setCountsRefresh] = useState(0)
+  const counts = useAsync(() => fetchBomStatusCounts().catch(() => null), [countsRefresh])
+  const countOf = (k: string) => (counts.data && typeof counts.data[k] === 'number' ? ` (${formatNumber(counts.data[k])})` : '')
   const [typeFilter, setTypeFilter] = useState('all')
   const [groupFilter, setGroupFilter] = useState('all')
   const [exporting, setExporting] = useState(false)
@@ -82,6 +91,20 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
   const [today] = useState(() => toIsoDate(new Date()))
   const types = [...new Set(all.map((b) => b.product_type))].sort()
   const groups = [...new Set(all.map((b) => b.group_head).filter((g): g is string => !!g))].sort((a, b) => a.localeCompare(b))
+
+  // The selection is kept across search, sorting and pages; changing a list filter (status, type, group, versions) clears it,
+  // so nothing hidden by another filter stays selected.
+  const selectedListed = selected
+  const clearSelection = () => setSelected(new Set())
+  const canActivate = has('production_bom.approve')
+  const canDeactivate = has('production_bom.update')
+  const bulkDone = (r: BomBulkStatusResult) => {
+    setBulkTarget(null)
+    setSelected(new Set())
+    setBulkNotice(`${r.updated} BOM${r.updated === 1 ? '' : 's'} ${r.target === 'APPROVED' ? 'activated' : 'deactivated'}${r.skipped ? `; ${r.skipped} skipped (already ${r.target === 'APPROVED' ? 'active' : 'inactive'})` : ''}.`)
+    boms.reload()
+    setCountsRefresh((n) => n + 1)
+  }
 
   const effective = (b: BomListRow) => b.status === 'APPROVED' && b.effective_from <= today && (!b.effective_to || b.effective_to >= today)
 
@@ -178,6 +201,9 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
           {costNotice.text}
         </p>
       )}
+      {bulkNotice && <p role="status" data-testid="bom-bulk-notice" className="mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-2.5 text-sm text-green-800">{bulkNotice}</p>}
+      <BomBulkStatusDialog target={bulkTarget} ids={[...selectedListed]} onClose={() => setBulkTarget(null)} onDone={bulkDone}
+        onDeselect={(ids) => setSelected((s) => { const n = new Set(s); ids.forEach((id) => n.delete(id)); return n })} />
       {costs.error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">Costs could not be loaded: {describeDataError(costs.error)}</p>}
       <ConfirmDialog
         open={recalc === 'confirm'}
@@ -209,22 +235,41 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
         serverQuery={boms.loading ? undefined : serverSearch}
         searching={boms.loading && Boolean(serverSearch)}
         pageSize={20}
+        selection={{
+          selected: selectedListed,
+          onChange: (next) => { setSelected(next); setBulkNotice(null) },
+          noun: 'BOMs',
+          rowLabel: (b) => `Select ${b.bom_code} v${b.version}`,
+          actions: (
+            <>
+              <Button type="button" size="sm" variant="outline" disabled={selectedListed.size === 0 || !canActivate} data-testid="bom-bulk-activate"
+                title={canActivate ? 'Activate the selected inactive BOMs' : 'Activating BOMs needs permission to approve BOMs'} onClick={() => setBulkTarget('APPROVED')}>
+                <CircleCheck /> Activate Selected
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={selectedListed.size === 0 || !canDeactivate} data-testid="bom-bulk-deactivate"
+                title={canDeactivate ? 'Deactivate the selected active BOMs' : 'Deactivating BOMs needs permission to update BOMs'} onClick={() => setBulkTarget('INACTIVE')}>
+                <CircleSlash /> Deactivate Selected
+              </Button>
+            </>
+          ),
+        }}
         toolbar={
           <>
             <FilterTabs<Filter>
               label="BOM status"
               value={filter}
-              onChange={setFilter}
+              onChange={(v) => { clearSelection(); setFilter(v) }}
               options={[
-                { value: 'ACTIVE', label: 'Not archived' },
-                { value: 'PENDING_APPROVAL', label: 'Pending approval' },
-                { value: 'APPROVED', label: 'Approved' },
-                { value: 'DRAFT', label: 'Draft' },
-                { value: 'ARCHIVED', label: 'Archived' },
-                { value: 'ALL', label: 'All' },
+                { value: 'ALL', label: `All BOMs${countOf('ALL')}` },
+                { value: 'APPROVED', label: `Active${countOf('APPROVED')}` },
+                { value: 'INACTIVE', label: `Inactive${countOf('INACTIVE')}` },
+                { value: 'ACTIVE', label: `Not archived${countOf('NOT_ARCHIVED')}` },
+                { value: 'PENDING_APPROVAL', label: `Pending approval${countOf('PENDING_APPROVAL')}` },
+                { value: 'DRAFT', label: `Draft${countOf('DRAFT')}` },
+                { value: 'ARCHIVED', label: `Archived${countOf('ARCHIVED')}` },
               ]}
             />
-            <Select value={typeFilter} onValueChange={setTypeFilter}>
+            <Select value={typeFilter} onValueChange={(v) => { clearSelection(); setTypeFilter(v) }}>
               <SelectTrigger className="w-44" aria-label="Product type filter"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All product types</SelectItem>
@@ -233,11 +278,11 @@ function BomMasterTab({ tabs }: { tabs: ReactNode }) {
             </Select>
             {!productFilter && (
               <label className="flex items-center gap-2 text-sm whitespace-nowrap" data-testid="bom-all-versions">
-                <Checkbox checked={versions === 'all'} onCheckedChange={(v) => setVersions(v === true ? 'all' : 'latest')} aria-label="Show all versions" />
+                <Checkbox checked={versions === 'all'} onCheckedChange={(v) => { clearSelection(); setVersions(v === true ? 'all' : 'latest') }} aria-label="Show all versions" />
                 Show all versions
               </label>
             )}
-            <Select value={groupFilter} onValueChange={setGroupFilter}>
+            <Select value={groupFilter} onValueChange={(v) => { clearSelection(); setGroupFilter(v) }}>
               <SelectTrigger className="w-44" aria-label="Group head filter"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All group heads</SelectItem>

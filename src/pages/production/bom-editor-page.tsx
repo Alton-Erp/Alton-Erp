@@ -649,6 +649,8 @@ export default function BomEditorPage() {
                 <p className="mt-3 text-xs text-muted-foreground">
                   {bom.status === 'APPROVED'
                     ? 'This is the active version, so it is kept as it is for history. Use "Edit components" to add, remove or change components in a new version.'
+                    : bom.status === 'INACTIVE'
+                    ? 'This version is inactive: it is not used for new production orders. Activate it again from the BOM list, or use "New version" to start from a copy of it.'
                     : bom.status === 'ARCHIVED'
                     ? 'This version is archived and kept for history. Use "New version" to start from a copy of it.'
                     : bom.status === 'PENDING_APPROVAL' ? 'Awaiting approval: withdraw it to make changes.' : 'You can only edit your own draft BOMs.'}

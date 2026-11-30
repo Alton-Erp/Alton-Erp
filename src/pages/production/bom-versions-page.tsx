@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { fetchBomVersionHistory } from '@/services/production'
 
 const TONE: Record<BomVersion['lifecycle'], 'success' | 'info' | 'neutral' | 'warning' | 'danger'> = {
-  ACTIVE: 'success', SCHEDULED: 'info', SUPERSEDED: 'neutral', ARCHIVED: 'neutral', DRAFT: 'warning', PENDING_APPROVAL: 'warning', REJECTED: 'danger',
+  ACTIVE: 'success', SCHEDULED: 'info', SUPERSEDED: 'neutral', ARCHIVED: 'neutral', INACTIVE: 'neutral', DRAFT: 'warning', PENDING_APPROVAL: 'warning', REJECTED: 'danger',
 }
 const CHANGE: Record<ComponentChange, { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' }> = {
   ADDED: { label: CHANGE_LABELS.ADDED, tone: 'success' }, REMOVED: { label: CHANGE_LABELS.REMOVED, tone: 'danger' },
