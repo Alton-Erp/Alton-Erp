@@ -64,6 +64,7 @@ export const PAGE_COMPONENTS: Record<NavKey, LazyExoticComponent<ComponentType>>
   'ledger-customers': lazy(() => import('@/pages/ledger/customer-ledger-page')),
   'ledger-suppliers': lazy(() => import('@/pages/ledger/supplier-ledger-page')),
   'accounts-dashboard': lazy(() => import('@/pages/accounts/accounts-dashboard-page')),
+  'accounts-tally': lazy(() => import('@/pages/accounts/tally-page')),
   'accounts-chart': lazy(() => import('@/pages/accounts/chart-of-accounts-page')),
   'accounts-ledgers': lazy(() => import('@/pages/accounts/ledger-accounts-page')),
   'accounts-journal-new': lazy(() => import('@/pages/accounts/journal-entry-page')),

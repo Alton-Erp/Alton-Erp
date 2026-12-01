@@ -126,6 +126,7 @@ export type NavKey =
   | 'ledger-suppliers'
   // 8b. Accounts (Alton Accounts, migration 20261231090000)
   | 'accounts-dashboard'
+  | 'accounts-tally'
   | 'accounts-chart'
   | 'accounts-ledgers'
   | 'accounts-journal-new'
@@ -641,6 +642,15 @@ export const NAV_ITEMS: NavItem[] = [
     keywords: ['accounts', 'accounting', 'books', 'finance', 'gl'],
   },
   {
+    key: 'accounts-tally',
+    title: 'TallyPrime',
+    path: '/accounts/tally',
+    icon: BookOpen,
+    group: 'accounts',
+    description: 'Browse synced TallyPrime vouchers, ledgers, stock items and stock groups.',
+    keywords: ['tally', 'voucher', 'ledger', 'financial year'],
+  },
+  {
     key: 'accounts-chart',
     title: 'Chart of Accounts',
     path: '/accounts/chart',
@@ -1061,6 +1071,7 @@ export const NAV_PERMISSIONS: Record<NavKey, PermissionCode | null> = {
   'ledger-customers': 'ledger.read',
   'ledger-suppliers': 'ledger.read',
   'accounts-dashboard': 'accounting_reports.read',
+  'accounts-tally': 'tally.read',
   'accounts-chart': 'accounts.read',
   'accounts-ledgers': 'accounts.read',
   'accounts-journal-new': 'vouchers.create',

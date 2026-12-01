@@ -180,6 +180,13 @@ export const PERMISSIONS = [
   'accounting_opening.approve',
   'accounting_period.close',
   'accounting_reports.read',
+  'tally.read',
+  'tally_financial.read',
+  'tally_banking.read',
+  'tally_tax.read',
+  'tally_inventory.read',
+  'tally.export',
+  'tally_sync.manage',
   'accounting_settings.manage',
   'accounting_posting.manage',
   // Cost centre budgets (migration 20261231090200)

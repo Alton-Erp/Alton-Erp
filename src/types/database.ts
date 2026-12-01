@@ -465,6 +465,32 @@ export interface Database {
     }
     Views: InventoryViews & ProductionViews & CustomerPoViews & SalesViews & BillingViews & PurchasingViews
     Functions: InventoryFunctions & SupplierFunctions & {
+      tally_browse: {
+        Args: {
+          p_kind: string
+          p_query?: string
+          p_from?: string
+          p_to?: string
+          p_offset?: number
+          p_source_id?: string
+          p_snapshot?: string
+        }
+        Returns: Json
+      }
+      tally_v2_browse: {
+        Args: {
+          p_view: string
+          p_from: string
+          p_to: string
+          p_query?: string
+          p_offset?: number
+          p_revision?: string
+          p_export?: boolean
+          p_id?: string
+        }
+        Returns: Json
+      }
+      tally_v2_request_recovery: { Args: Record<never, never>; Returns: undefined }
       get_my_access: {
         Args: Record<PropertyKey, never>
         Returns: Json
