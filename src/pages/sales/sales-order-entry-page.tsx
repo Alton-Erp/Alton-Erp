@@ -1,6 +1,6 @@
-import { Loader2, PackagePlus, Plus, Save, Trash2, UserPlus } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { FileSpreadsheet, Loader2, PackagePlus, Plus, Save, Trash2, UserPlus } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { usePermissions } from '@/auth/use-permissions'
 import { ErrorState } from '@/components/common/error-state'
@@ -23,6 +23,9 @@ import { QuickAddPartyDialog } from '@/features/ledger/party-form'
 import { useErpPreferences } from '@/features/management/erp-preferences'
 import { QuickAddProductDialog } from '@/features/products/quick-add-product'
 import { isInterState, priceOrder, validateSoForm } from '@/features/sales/sales-v2-model'
+import { SoExcelImportDialog } from '@/features/sales/so-excel-import-dialog'
+import type { ImportedLine } from '@/features/sales/so-excel-import-model'
+import { takeSoImport } from '@/features/sales/so-import-handoff'
 import { useAsync } from '@/hooks/use-async'
 import { usePersistentFormDraft } from '@/hooks/use-persistent-form-draft'
 import { useRequestKey } from '@/hooks/use-request-key'
@@ -48,6 +51,11 @@ interface Line {
 }
 const blank = (): Line => ({ key: crypto.randomUUID(), lineId: null, product: null, description: '', quantity: '', unitPrice: '', discountMode: 'PERCENT', discount: '', gstRate: '', dispatched: 0 })
 const str = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(Number(v)))
+/** A line imported from Excel: the Product Master price and GST rate, as when a product is picked by hand. */
+const importedLine = (l: ImportedLine): Line => ({
+  ...blank(), quantity: l.quantity, unitPrice: str(l.product.price), gstRate: str(l.product.gstRate),
+  product: { product_id: l.product.id, sku: l.product.sku, product_name: l.product.name, base_unit: l.product.unit, track_batches: l.product.trackBatches, track_expiry: l.product.trackExpiry, product_status: 'ACTIVE' },
+})
 
 async function load(soId: string | undefined) {
   const [customers, companyGstin, header, lines] = await Promise.all([
@@ -77,6 +85,7 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
   reloadCustomers: () => void
 }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const { has } = usePermissions()
   const storage = useStorage()
   const request = useRequestKey()
@@ -113,6 +122,8 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
     : [blank()])
   const [quickCustomer, setQuickCustomer] = useState(false)
   const [quickProduct, setQuickProduct] = useState<string | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importNote, setImportNote] = useState<string | null>(null)
   const [busy, setBusy] = useState<null | 'save' | 'draft'>(null)
   const [error, setError] = useState<string | null>(null)
   const dispatchedAny = lines.some((l) => l.dispatched > 0)
@@ -129,6 +140,28 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
       setError(null)
     },
   })
+
+  // Excel import: appended after the lines already on the form, or replacing them (confirmed in the wizard).
+  // The order is not saved; customer, header and manual lines stay as they are.
+  const addImported = (imported: ImportedLine[], mode: 'append' | 'replace', info: { fileName: string; combinedRows: number; skippedRows: number }) => {
+    setLines((ls) => {
+      const kept = mode === 'replace' ? ls.filter((l) => l.dispatched > 0) : ls.filter((l) => l.product || l.quantity.trim() || l.description.trim() || l.unitPrice.trim())
+      const next = [...kept, ...imported.map(importedLine)]
+      return next.length ? next : [blank()]
+    })
+    setImportNote(`${imported.length} product line${imported.length === 1 ? '' : 's'} ${mode === 'replace' ? 'replaced the product details' : 'added'} from ${info.fileName}`
+      + `${info.combinedRows ? ` (${info.combinedRows} duplicate row${info.combinedRows === 1 ? '' : 's'} combined)` : ''}${info.skippedRows ? `; ${info.skippedRows} row${info.skippedRows === 1 ? '' : 's'} with problems not imported` : ''}.`
+      + ' Review the lines and save the order; nothing has been saved yet.')
+  }
+  // Lines imported on the Sales Orders list: taken once (a reload or Back does not add them again). Applied after
+  // the first render so a stored form draft is offered, not restored over them.
+  useEffect(() => {
+    const payload = takeSoImport((location.state as { soImport?: unknown } | null)?.soImport)
+    if (!payload) return
+    navigate(location.pathname, { replace: true, state: null })
+    addImported(payload.lines, 'append', payload)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const update = (key: string, p: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)))
   const pickProduct = async (key: string, p: ProductOption | null) => {
@@ -236,8 +269,12 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
         <Card className="overflow-hidden">
           <CardHeader>
             <div><CardTitle>Product details</CardTitle><CardDescription>Price and GST come from the Product Master and can be changed. {inter ? 'Inter-state: IGST.' : 'Within the state: CGST + SGST.'}</CardDescription></div>
-            {has('products.create') && <Button type="button" size="sm" variant="outline" onClick={() => setQuickProduct('new')}><PackagePlus /> New product</Button>}
+            <div className="flex flex-wrap gap-2">
+              {!so && has('sales_orders.create') && <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)} data-testid="so-import-excel"><FileSpreadsheet /> Import from Excel</Button>}
+              {has('products.create') && <Button type="button" size="sm" variant="outline" onClick={() => setQuickProduct('new')}><PackagePlus /> New product</Button>}
+            </div>
           </CardHeader>
+          {importNote && <p role="status" className="mx-6 mb-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" data-testid="so-import-note">{importNote}</p>}
           <div className="overflow-x-auto">
             <Table>
               <TableHeader><TableRow className="hover:bg-transparent">
@@ -324,6 +361,10 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
             reloadCustomers()
           }
         }} />
+      )}
+      {importOpen && (
+        <SoExcelImportDialog context="form" existingLineCount={lines.filter((l) => l.product).length} onClose={() => setImportOpen(false)}
+          onImport={(r) => { setImportOpen(false); addImported(r.lines, r.mode, r) }} />
       )}
       {quickProduct && (
         <QuickAddProductDialog onClose={() => setQuickProduct(null)} onCreated={(p) => {

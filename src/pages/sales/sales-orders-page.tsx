@@ -1,6 +1,6 @@
-import { AlertTriangle, Plus, Search, ShoppingCart, Upload } from 'lucide-react'
+import { AlertTriangle, FileSpreadsheet, Plus, Search, ShoppingCart } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { usePermissions } from '@/auth/use-permissions'
 import { DataTable, type DataTableColumn } from '@/components/common/data-table'
@@ -14,6 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { formatQty } from '@/features/inventory/inventory-model'
 import { OrderFulfilmentBadge, SalesOrderStatusBadge } from '@/features/sales/sales-badges'
 import { PRIORITY_LABELS } from '@/features/sales/sales-model'
+import { SoExcelImportDialog } from '@/features/sales/so-excel-import-dialog'
+import { putSoImport } from '@/features/sales/so-import-handoff'
 import { useAsync } from '@/hooks/use-async'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { describeDataError } from '@/lib/errors'
@@ -29,6 +31,8 @@ const PAGE_KEY = ['page']
 
 export default function SalesOrdersPage() {
   const { has } = usePermissions()
+  const navigate = useNavigate()
+  const [importing, setImporting] = useState(false)
   // Kept in the address, so Back from a record returns to the same tab.
   const [tab, setTab] = useUrlEnum<Tab>('tab', ['ALL', 'OPEN', 'NEEDS_ACTION', 'FULFILLED', 'CANCELLED'], 'OPEN', PAGE_KEY)
   const [customer, setCustomer] = useState('all')
@@ -70,7 +74,8 @@ export default function SalesOrdersPage() {
     <>
       <PageHeader actions={
         <>
-          {has('sales_orders.create') && <Button variant="outline" asChild><Link to="/sales/orders/import"><Upload /> Import from Excel</Link></Button>}
+          {/* Excel import into a new order (the multi-order import, /sales/orders/import, is linked from the wizard). */}
+          {has('sales_orders.create') && <Button variant="outline" onClick={() => setImporting(true)} data-testid="so-list-import-excel"><FileSpreadsheet /> Import from Excel</Button>}
           {has('sales_orders.create') && <Button asChild><Link to="/sales/orders/new"><Plus /> New sales order</Link></Button>}
         </>
       } />
@@ -103,6 +108,14 @@ export default function SalesOrdersPage() {
           <PaginationBar page={page} pageSize={pageSize} total={list.data?.total ?? 0} onPageChange={setPage} onPageSizeChange={(s) => { setPageSize(s); setPage(0) }} disabled={list.loading} />
         </Card>
       </div>
+      {importing && (
+        <SoExcelImportDialog context="list" onClose={() => setImporting(false)} onImport={(r) => {
+          // The New Sales Order page adds these lines once; nothing is saved until the order is saved there.
+          const token = putSoImport({ lines: r.lines, fileName: r.fileName, combinedRows: r.combinedRows, skippedRows: r.skippedRows })
+          setImporting(false)
+          navigate('/sales/orders/new', { state: { soImport: token } })
+        }} />
+      )}
     </>
   )
 }

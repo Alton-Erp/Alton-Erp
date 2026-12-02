@@ -176,6 +176,9 @@ const formDrafts = new Map()
 // Drafts refreshed to the latest versions (draft_refresh_versions).
 const draftRefreshed = new Set()
 let draftFailures = 0
+/** Sales order Excel import step: check_product_identifiers also returns barcode matches; failures to simulate. */
+let SO_IMPORT_BARCODES = false
+let SO_IMPORT_LOOKUP_FAILURES = 0
 const draftKeyOf = (b) => `${currentUser?.id}|${b?.p_form_key}|${b?.p_record_id ?? ''}|${b?.p_scope ?? ''}`
 const draftJson = (row) => ({ ...row, data: row.status === 'draft' ? row.data : null })
 let currentUser = null
@@ -2131,9 +2134,11 @@ const api = http.createServer((req, res) => {
         case 'product_category_counts':
           return send(res, 200, [{ category_id: 'c2', total_products: products.length, active_products: 1 }])
         case 'check_product_identifiers':
-          return send(res, 200, products
+          if (SO_IMPORT_LOOKUP_FAILURES > 0) { SO_IMPORT_LOOKUP_FAILURES--; return send(res, 503, { code: 'PGRST000', message: 'Service temporarily unavailable' }) }
+          return send(res, 200, [...products
             .filter((p) => (body.p_skus ?? []).includes(p.sku.toLowerCase()))
-            .map((p) => ({ kind: 'sku', value: p.sku, product_id: p.id, sku: p.sku })))
+            .map((p) => ({ kind: 'sku', value: p.sku, product_id: p.id, sku: p.sku })),
+          ...(SO_IMPORT_BARCODES ? products.filter((p) => p.barcode && (body.p_barcodes ?? []).includes(p.barcode)).map((p) => ({ kind: 'barcode', value: p.barcode, product_id: p.id, sku: p.sku })) : [])])
         case 'user_display_names':
           return send(res, 200, (body.p_user_ids ?? []).map((id) => ({ user_id: id, display_name: id === VIEWER_ID ? 'Viewer Tester' : 'Smoke Tester' })))
         case 'inventory_overview':
@@ -5854,7 +5859,7 @@ await step('sales orders: server-paged list; only the V2 ways to create an order
   await waitFor(bodyHasAll('SO-000001', 'Showing'), 'order list')
   const listQuery = requests.filter((r) => r.path === '/rest/v1/sales_order_list').at(-1)?.query ?? ''
   assert(/offset=0|limit=25/.test(listQuery), `list not paged on the server: ${listQuery}`)
-  assert(await evaluate(`!!document.querySelector('main a[href="/sales/orders/new"]') && !!document.querySelector('main a[href="/sales/orders/import"]')`), 'new order / import missing')
+  assert(await evaluate(`!!document.querySelector('main a[href="/sales/orders/new"]') && !!document.querySelector('[data-testid=so-list-import-excel]')`), 'new order / import missing')
   for (const legacy of ['Create from customer PO', 'Manual order']) {
     assert(!(await evaluate(`[...document.querySelectorAll('main button')].some((b) => b.innerText.includes(${JSON.stringify(legacy)}))`)), `legacy action "${legacy}" still shown`)
   }
@@ -5898,6 +5903,109 @@ await step('new sales order: several products with discount and GST, live totals
   const s = rpcCalls('sales_order_v2_save').at(-1).body
   assert(s.p_so_id === null && s.p_header.customer_id === 'cu1' && s.p_header.freight_amount === '500' && s.p_lines.length === 1 && s.p_lines[0].product_id === 'p1'
     && s.p_lines[0].quantity === '10' && s.p_lines[0].discount_percent === '10' && s.p_lines[0].gst_rate === '18' && !s.p_header.draft && /^[0-9a-f-]{36}$/.test(s.p_idempotency_key), JSON.stringify(s))
+})
+
+await step('sales order Excel import: 2 worksheets, any headers, EAN / SKU matching, network failure + retry, fixes, duplicates combined, fills the new order (saved only by Save)', async () => {
+  const file = path.join(outDir, 'so-import-test.xlsx')
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Instructions only']]), 'Notes')
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+    ['Article Number', 'GTIN', 'Order Qty', 'Remarks'],
+    ['MOCK-WC-1', '', 3, ''],
+    ['', '8901234567890', 2, 'same closet, by barcode'],
+    [],
+    ['NOPE-404', '', 1, ''],
+    ['MOCK-WC-2', '', 1, 'inactive product'],
+    ['MOCK-CLAY', '', 'abc', ''],
+  ]), 'Order')
+  writeFileSync(file, XLSX.write(wb, { bookType: 'xlsx', type: 'buffer' }))
+  const appendFile = path.join(outDir, 'so-import-append.csv')
+  writeFileSync(appendFile, 'SKU,Qty\r\nmock-wc-1,1\r\n')
+  SO_IMPORT_BARCODES = true
+  SO_IMPORT_LOOKUP_FAILURES = 1
+  try {
+    const savesBefore = rpcCalls('sales_order_v2_save').length
+    await goto('/sales/orders')
+    await waitFor(`!!document.querySelector('[data-testid=so-list-import-excel]')`, 'import button')
+    assert(await evaluate(`document.querySelector('[data-testid=so-list-import-excel]').nextElementSibling === document.querySelector('main a[href="/sales/orders/new"]')`), 'Import from Excel is not right before New sales order')
+    await click('[data-testid=so-list-import-excel]')
+    await waitFor(`!!document.querySelector('[data-testid=so-import-dialog] input[type=file]')`, 'wizard step 1')
+    assert(await evaluate(`!!document.querySelector('[data-testid=so-import-multi-link][href="/sales/orders/import"]') && document.querySelector('[aria-current=step]').innerText.includes('Upload Excel')`), 'multi-order link / stepper')
+    await setFile(file)
+    await waitFor(`document.querySelector('[data-testid=so-import-row-count]')?.innerText.includes('Rows detected: 5')`, 'rows detected (blank row ignored)')
+    assert(await evaluate(`document.querySelector('#so-import-sheet')?.innerText.includes('Order')`), 'the worksheet with data is chosen')
+    await click('[data-testid=so-import-next]')
+    await waitFor(`['→ Product SKU', '→ Product EAN / Barcode', '→ Quantity'].every((t) => document.querySelector('[data-testid=so-map-preview]')?.textContent.includes(t))`, 'mapping suggested from the headers')
+    await click('[data-testid=so-import-search]')
+    await waitFor(`document.querySelector('[data-testid=so-import-error]')?.innerText.includes('could not be searched')`, 'network failure reported')
+    assert(await evaluate(`!document.querySelector('[data-testid=so-import-review]')`), 'review shown after a failed search')
+    await click('[data-testid=so-import-search]')
+    await waitFor(`!!document.querySelector('[data-testid=so-import-review]')`, 'review after retry')
+    const tile = (k) => `[...document.querySelectorAll('[data-testid=so-import-summary] > div')].find((d) => d.querySelector('dt').innerText === ${JSON.stringify(k)}).querySelector('dd').innerText`
+    const tiles = async () => Object.fromEntries(await Promise.all(['Total Excel rows', 'Matched products', 'Products not found', 'Duplicate products', 'Invalid quantities', 'Requires review', 'Stock warnings']
+      .map(async (k) => [k, await evaluate(tile(k))])))
+    const t1 = await tiles()
+    assert(JSON.stringify(t1) === JSON.stringify({ 'Total Excel rows': '5', 'Matched products': '2', 'Products not found': '1', 'Duplicate products': '2', 'Invalid quantities': '1', 'Requires review': '1', 'Stock warnings': '0' }), JSON.stringify(t1))
+    assert(await evaluate(`document.querySelector('[data-testid=so-import-row-3]').innerText.includes('Mock Closet 1') && document.querySelector('[data-testid=so-import-row-3]').innerText.includes('Duplicate product')
+      && document.querySelector('[data-testid=so-import-row-5]').innerText.includes('Product not found') && document.querySelector('[data-testid=so-import-row-6]').innerText.includes('MOCK-WC-2 is inactive')
+      && document.querySelector('[data-testid=so-import-row-7]').innerText.includes('Invalid quantity') && !document.querySelector('[data-testid=so-import-error-report]').disabled`), 'row statuses')
+    await choose('[data-testid=so-import-filter]', 'Product not found')
+    await waitFor(`document.querySelectorAll('[data-testid^=so-import-row-]').length === 1 && !!document.querySelector('[data-testid=so-import-row-5]')`, 'status filter')
+    await choose('[data-testid=so-import-filter]', 'All rows')
+    await screenshot('so-excel-import-review')
+    // Fix the quantity, remove the unknown and the inactive product.
+    await fill('input[aria-label="Quantity row 7"]', '4')
+    await click('button[aria-label="Remove row 5"]')
+    await click('button[aria-label="Remove row 6"]')
+    await waitFor(`${tile('Matched products')} === '3' && ${tile('Products not found')} === '0' && document.querySelector('[data-testid=so-import-combined]')?.innerText.includes('1 duplicate row will be combined')`, 'rows fixed')
+    assert(await evaluate(`document.querySelector('[data-testid=so-import-retry]').disabled`), 'retry enabled without failed rows')
+    await click('[data-testid=so-import-continue]')
+    await waitFor(`document.querySelector('[data-testid=so-import-line-count]')?.innerText === '2' && document.querySelector('[data-testid=so-import-total-qty]').innerText === '5 PCS · 4 KG'`, 'import summary')
+    assert(await evaluate(`!document.querySelector('[data-testid=so-import-all]').disabled && !document.querySelector('[data-testid=so-import-mode]')`), 'import all / mode')
+    await click('[data-testid=so-import-all]')
+    await waitFor(`document.querySelector('[data-testid=so-import-confirm-text]')?.innerText.includes('Total quantity 5 PCS · 4 KG. 1 duplicate row(s) combined.')`, 'confirmation')
+    await click('[role=alertdialog] button', 'Add products')
+    await waitFor(`location.pathname === '/sales/orders/new' && document.querySelector('[data-testid=so-import-note]')?.innerText.includes('2 product lines added from so-import-test.xlsx (1 duplicate row combined)')`, 'new order filled')
+    const lineValues = `[...document.querySelectorAll('input[aria-label^="Quantity line"]')].map((i) => i.value).join() + '|' + [...document.querySelectorAll('input[aria-label^="Price line"]')].map((i) => i.value).join() + '|' + [...document.querySelectorAll('input[aria-label^="GST line"]')].map((i) => i.value).join()`
+    assert(await evaluate(lineValues) === '5,4|9800,9800|18,18', await evaluate(lineValues))
+    assert(rpcCalls('sales_order_v2_save').length === savesBefore, 'the import saved an order')
+    // Cancel from the form: nothing changes.
+    await click('[data-testid=so-import-excel]')
+    await waitFor(`!!document.querySelector('[data-testid=so-import-dialog]')`, 'wizard from the form')
+    await click('[data-testid=so-import-cancel]')
+    await waitFor(`!document.querySelector('[data-testid=so-import-dialog]')`, 'wizard closed')
+    assert(await evaluate(lineValues) === '5,4|9800,9800|18,18', 'cancel changed the order')
+    // Append from the form (replace needs an explicit confirmation).
+    await click('[data-testid=so-import-excel]')
+    await waitFor(`!!document.querySelector('[data-testid=so-import-dialog] input[type=file]')`, 'wizard from the form')
+    await setFile(appendFile)
+    await waitFor(`document.querySelector('[data-testid=so-import-row-count]')?.innerText.includes('Rows detected: 1')`, 'csv read')
+    await click('[data-testid=so-import-next]')
+    await click('[data-testid=so-import-search]')
+    await waitFor(`!!document.querySelector('[data-testid=so-import-row-2]')?.innerText.includes('Matched')`, 'csv matched')
+    await click('[data-testid=so-import-continue]')
+    await waitFor(`document.querySelector('[data-testid=so-import-mode]')?.innerText.includes('The order already has 2 product lines')`, 'append / replace choice')
+    await click('[data-testid=so-import-mode] label', 'Replace the existing product lines')
+    await click('[data-testid=so-import-valid]')
+    await waitFor(`document.querySelector('[data-testid=so-import-confirm-text]')?.innerText.includes('The 2 product line(s) already on the order will be removed.')
+      && [...document.querySelectorAll('[role=alertdialog] button')].some((b) => b.innerText.includes('Replace product lines'))`, 'replace needs confirmation')
+    await click('[role=alertdialog] button', 'Cancel')
+    await click('[data-testid=so-import-mode] label', 'Add the imported products after them')
+    await click('[data-testid=so-import-valid]')
+    await click('[role=alertdialog] button', 'Add products')
+    await waitFor(`[...document.querySelectorAll('input[aria-label^="Quantity line"]')].map((i) => i.value).join() === '5,4,1'`, 'appended')
+    // Saved once, by the order's own button.
+    await choose('#so-customer', 'ACME')
+    await click('button[type=submit]', 'Save and reserve stock')
+    await waitFor(`location.pathname === '/sales/orders/so1'`, 'order saved')
+    assert(rpcCalls('sales_order_v2_save').length === savesBefore + 1, 'not saved exactly once')
+    const sv = rpcCalls('sales_order_v2_save').at(-1).body
+    assert(JSON.stringify(sv.p_lines.map((l) => [l.product_id, l.quantity, l.unit_price, l.gst_rate])) === JSON.stringify([['p1', '5', '9800', '18'], ['p3', '4', '9800', '18'], ['p1', '1', '9800', '18']])
+      && /^[0-9a-f-]{36}$/.test(sv.p_idempotency_key), JSON.stringify(sv.p_lines))
+  } finally {
+    SO_IMPORT_BARCODES = false
+    SO_IMPORT_LOOKUP_FAILURES = 0
+  }
 })
 
 await step('sales order page: fulfilment quantities, shortages with preferred supplier, one-click production order', async () => {
