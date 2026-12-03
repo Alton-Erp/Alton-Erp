@@ -117,6 +117,8 @@ export interface SoV2Header {
   requested_delivery_date?: string | null
   /** Optional; blank = the order never expires. Not before the order date (checked again in the database). */
   expiry_date?: string | null
+  /** Optional customer PO expiry (informational only). */
+  customer_po_expiry_date?: string | null
   payment_terms?: string | null
   delivery_instructions?: string | null
   customer_reference?: string | null

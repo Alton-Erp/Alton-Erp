@@ -1257,6 +1257,53 @@ const barcodeLookup = (code) => {
 // --- Analytics mock data (Phase 9; exists only in this test process) --------
 const failNext = new Set()
 const has = (p) => currentUser.permissions.includes(p)
+// Sales order fulfilment dashboard data (migration 20261231091800) for any selected orders: FG with a BOM (partly
+// dispatched, reserved, linked production) and a bought-in product with an open PO. Sections follow the permissions.
+function fulfilmentMock(ids) {
+  const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+  const orders = ids.map((id, i) => ({ id, sales_order_number: id === 'so1' ? 'SO-000001' : id === 'so2' ? 'SO-000002' : `SO-9${i}`, source: 'MANUAL', customer_id: 'cu1',
+    customer_name: 'ACME Builders', customer_code: 'ACME', customer_po_number: `PO-${100 + i}`, customer_purchase_order_id: null, customer_po_reference: null,
+    customer_po_date: day(-20), customer_po_required_date: null, order_date: day(-10 + i), requested_delivery_date: day(10), expiry_date: i === 0 ? day(5) : day(2), customer_po_expiry_date: day(-1),
+    cancellation_source: null, cancel_reason: null, cancelled_at: null, cancelled_by_name: null, expiry_review_reason: null, expiry_last_error: null,
+    order_status: 'CONFIRMED', status: 'PARTIALLY_DISPATCHED', priority: 'NORMAL', warehouse_id: null, warehouse_code: null, warehouse_name: null, material_warehouse_id: 'w1',
+    owner_name: 'Mock Manager', created_at: NOW, updated_at: NOW, currency: 'INR', gross_total: 15000, discount_total: 0, taxable_total: 15000, freight_amount: 0,
+    other_charges_amount: 0, gst_total: 2700, grand_total: 17700 }))
+  const lines = orders.flatMap((o, i) => [
+    { id: `${o.id}-l1`, sales_order_id: o.id, line_no: 1, product_id: 'p1', sku: 'MOCK-WC-1', product_name: 'Mock Closet 1', description: null, unit: 'PCS', ordered: 10, cancelled: 0,
+      dispatched: i === 0 ? 4 : 0, delivered: 0, returned: 0, unit_price: 1000, discount_percent: null, discount_amount: 0, taxable_value: 10000, gst_rate: 18, gst_amount: 1800,
+      line_total: 11800, currency: 'INR', requested_delivery_date: null, reserved: i === 0 ? 2 : 0, on_pick_list: 0, picked: 0, packed: 0, invoiced_posted: i === 0 ? 4 : 0, material_reserved: [] },
+    { id: `${o.id}-l2`, sales_order_id: o.id, line_no: 2, product_id: 'p9', sku: 'MOCK-TAP-9', product_name: 'Mock Tap 9 (पीतल नल)', description: null, unit: 'PCS', ordered: 5, cancelled: 1,
+      dispatched: 0, delivered: 0, returned: 0, unit_price: 1250, discount_percent: null, discount_amount: 0, taxable_value: 5000, gst_rate: 18, gst_amount: 900,
+      line_total: 5900, currency: 'INR', requested_delivery_date: null, reserved: 0, on_pick_list: 0, picked: 0, packed: 0, invoiced_posted: 0, material_reserved: [] },
+  ])
+  const prodRow = (id, sku, name, type, source, unit = 'PCS', extra = {}) => ({ id, sku, product_name: name, ean: id === 'p1' ? '0089012345678' : null, barcode: null, product_type: type,
+    default_source_type: source, base_unit: unit, whole_unit: unit === 'PCS', is_manufacturable: type === 'FINISHED_GOOD', product_image_path: null, image_url: null, lead_time_days: null,
+    preferred_supplier_name: null, ...extra })
+  return {
+    as_of: NOW, today: TODAY, access: { inventory: has('inventory.read'), manufacturing: has('manufacturing.read'), purchase: has('purchases.read'), invoices: has('invoices.read') },
+    orders, lines,
+    products: [prodRow('p1', 'MOCK-WC-1', 'Mock Closet 1', 'FINISHED_GOOD', 'IN_HOUSE'), prodRow('p9', 'MOCK-TAP-9', 'Mock Tap 9', 'FINISHED_GOOD', 'OUTSOURCED'),
+      prodRow('rm1', 'MOCK-CLAY', 'Mock Clay', 'RAW_MATERIAL', 'OUTSOURCED', 'KG')],
+    reservations: [{ id: 'r1', reservation_number: 'RES-000001', line_id: `${ids[0]}-l1`, product_id: 'p1', warehouse_code: 'MAIN', location_code: 'GENERAL', quantity: 2, fulfilled: 0,
+      released: 0, remaining: 2, status: 'ACTIVE', reserved_at: NOW }],
+    fulfilments: [{ id: 'f1', fulfilment_number: 'FUL-000009', sales_order_id: ids[0], status: 'DISPATCHED', warehouse_code: 'MAIN', planned_dispatch_date: null, dispatched_at: NOW,
+      carrier_name: 'Mock Roadways', transport_mode: 'ROAD', vehicle_number: 'MH12AB1234', lr_number: 'LR-1', tracking_number: null, eway_bill_number: null, delivery_reference: 'DC-77',
+      document_references: null, cancel_reason: null, created_at: NOW, lines: [{ line_id: `${ids[0]}-l1`, product_id: 'p1', to_pick: 4, picked: 4, packed: 4, dispatched: 4, delivered: 0 }] }],
+    production: has('manufacturing.read') ? [{ id: 'po1', production_order_number: 'PRD-000001', finished_product_id: 'p1', sku: 'MOCK-WC-1', product_name: 'Mock Closet 1', unit: 'PCS',
+      bom_code: 'BOM-000001', bom_version: 1, status: 'IN_PROGRESS', priority: 'NORMAL', planned_quantity: 3, completed_quantity: 0, rejected_quantity: 0, scrap_quantity: 0,
+      planned_start_date: TODAY, actual_start_date: TODAY, target_completion_date: day(4), actual_completion_date: null, sales_order_id: ids[0], sales_order_line_id: `${ids[0]}-l1`, hold_reason: null }] : null,
+    boms: has('manufacturing.read') ? [{ id: 'b1', product_id: 'p1', bom_code: 'BOM-000001', version: 1, output_quantity: 1, output_unit: 'PCS',
+      items: [{ line_no: 1, component_product_id: 'rm1', quantity_required: 2.5, unit: 'KG', wastage_percentage: 0, return_to_stock: false, unit_matches: true }] }] : null,
+    stock: has('inventory.read') ? [{ product_id: 'p1', warehouse_id: 'w1', warehouse_code: 'MAIN', on_hand: 3, reserved: 2, available: 1 },
+      { product_id: 'rm1', warehouse_id: 'w1', warehouse_code: 'MAIN', on_hand: 10, reserved: 0, available: 10 }] : null,
+    incoming: has('purchases.read') ? [{ product_id: 'p9', purchase_order_id: 'po-in1', po_number: 'PO-000031', status: 'SENT', supplier_name: 'Mock Supplier', warehouse_id: 'w1',
+      expected_delivery_date: day(6), unit: 'PCS', ordered: 3, accepted: 0, pending: 3 }] : null,
+    invoices: has('invoices.read') ? [{ id: 'inv1', invoice_number: 'INV-000001', status: 'ISSUED', is_proforma: false, invoice_date: TODAY, currency: 'INR',
+      lines: [{ line_id: `${ids[0]}-l1`, fulfilment_line_id: null, quantity: 4, taxable_value: 4000 }] }] : null,
+    events: [], warehouses: [{ id: 'w1', warehouse_code: 'MAIN', warehouse_name: 'Mock main store', is_default: true }],
+    competing: [{ product_id: 'p1', unit: 'PCS', unreserved: 6, orders: 2, earliest_order_date: day(-30) }],
+  }
+}
 const na = (p) => ({ available: false, reason: `Your role does not include the ${p} permission.` })
 const analyticsContext = () => ({
   company: { legal_name: 'Test Co', display_name: 'Test Co', currency_code: 'INR' }, timezone: 'Asia/Kolkata', today: TODAY, fy_start_month: 4,
@@ -2280,6 +2327,9 @@ const api = http.createServer((req, res) => {
           return send(res, 200, { ...SO_V2, sales_order_number: body.p_so_id ? 'SO-000001' : 'SO-000010', warnings: SO_V2.warnings, changes: [] })
         case 'sales_order_v2_summary':
           return send(res, 200, SO_V2)
+        case 'sales_order_fulfilment_data':
+          if (!has('sales_orders.read')) return send(res, 403, { message: 'Missing permission sales_orders.read', code: '42501' })
+          return send(res, 200, fulfilmentMock([...new Set(body.p_so_ids)]))
         case 'sales_order_v2_reserve':
           return send(res, 200, { ...SO_V2, warnings: [] })
         case 'sales_order_v2_release':
@@ -6037,10 +6087,11 @@ await step('sales order expiry: optional date validated against the order date, 
   assert(rpcCalls('sales_order_v2_save').length === saves, 'saved with an expiry before the order date')
   const future = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10)
   await fill('[data-testid=so-expiry-date]', future)
+  await fill('[data-testid=so-po-expiry-date]', '2026-12-31')
   await click('button[type=submit]', 'Save and reserve stock')
   await waitFor(`location.pathname === '/sales/orders/so1'`, 'order page')
   const sv = rpcCalls('sales_order_v2_save').at(-1).body
-  assert(rpcCalls('sales_order_v2_save').length === saves + 1 && sv.p_header.expiry_date === future, JSON.stringify(sv.p_header))
+  assert(rpcCalls('sales_order_v2_save').length === saves + 1 && sv.p_header.expiry_date === future && sv.p_header.customer_po_expiry_date === '2026-12-31', JSON.stringify(sv.p_header))
   await waitFor(`!!document.querySelector('[data-testid=so-expiry]')`, 'expiry on the order page')
   assert(await evaluate(`document.querySelector('[data-testid=so-expiry]').textContent.includes('No expiry')`), 'order without expiry not shown as No expiry')
 
@@ -6068,6 +6119,78 @@ await step('sales order expiry: optional date validated against the order date, 
   await waitFor(bodyHasAll('Expired sales orders', 'SO-000077', 'SO-000078', 'Auto cancelled', 'Expired – requires review', 'every 15 minutes'), 'expired orders card')
   assert(await evaluate(bodyHas('Picking / packing in progress (FUL-000031)')), 'review reason missing')
   assert(await evaluate(bodyHas('by System')), 'system actor missing')
+})
+
+await step('fulfilment dashboard: header, 11 drill-down cards, reconciliation chart, matrix, export (xlsx / pdf / csv zip), merge into a consolidated planning view', async () => {
+  await goto('/sales/orders/so1')
+  await waitFor(`!!document.querySelector('[data-testid=fd-dashboard] [data-testid=fd-kpis]')`, 'dashboard')
+  const kpiIds = ['ordered', 'reserved', 'ready', 'production', 'manufacturable', 'shortage', 'fulfilled', 'outstanding', 'cancelled', 'expiry', 'value']
+  for (const k of kpiIds) assert(await evaluate(`!!document.querySelector('[data-testid=fd-kpi-${k}]')`), `card ${k} missing`)
+  assert(await evaluate(`['Sales order expiry', 'Customer PO expiry', 'Owner', 'Last updated'].every((t) => document.querySelector('[data-testid=fd-header]').textContent.includes(t))`), 'header fields')
+  assert(await evaluate(`/expired 1 day\\(s\\) ago, information only/.test(document.querySelector('[data-testid=fd-header]').textContent)`), 'customer PO expiry (information only)')
+  assert(await evaluate(`document.querySelector('[data-testid=fd-financial-INR]').textContent.includes('Original value (INR)') && document.querySelector('[data-testid=fd-financial-INR]').textContent.includes('Cancelled')`), 'financial reconciliation per currency')
+  assert(await evaluate(`/6 PCS of unreserved demand/.test(document.querySelector('[data-testid=fd-planning-note]')?.textContent ?? '')`), 'competing demand explained')
+  assert(rpcCalls('sales_order_fulfilment_data').at(-1).body.p_so_ids.join() === 'so1', 'dashboard data not requested for the order')
+  // ordered 15, fulfilled 4, reserved 2, linked production 3, can be made (10 KG clay / 2.5) = 1 left after free stock 1 ... reconciliation renders
+  assert(await evaluate(`document.querySelector('[data-testid=fd-kpi-ordered]').textContent.includes('15 PCS')`), 'ordered total')
+  for (const k of kpiIds) {
+    await click(`[data-testid=fd-kpi-${k}]`)
+    await waitFor(`!!document.querySelector('[data-testid=fd-drilldown]')`, `drill-down ${k}`)
+    await click('[data-testid=fd-drilldown] button', 'Close')
+    await waitFor(`!document.querySelector('[data-testid=fd-drilldown]')`, 'closed')
+  }
+  await click('[data-testid=fd-kpi-fulfilled]')
+  await waitFor(`document.querySelector('[data-testid=fd-drilldown]')?.textContent.includes('FUL-000009') && document.querySelector('[data-testid=fd-drilldown]').textContent.includes('INV-000001')`, 'dispatch records with invoice')
+  await click('[data-testid=fd-drilldown] button', 'Close')
+  await click('[data-segment=fulfilled]')
+  await waitFor(`document.querySelector('[data-testid=fd-drilldown]')?.textContent.includes('Fulfilled (dispatched)')`, 'chart segment opens its records')
+  await click('[data-testid=fd-drilldown] button', 'Close')
+  await fill('[data-testid=fd-matrix-search]', 'TAP-9')
+  await waitFor(`document.querySelector('[data-testid=fd-matrix-count]').textContent.startsWith('1 of 2')`, 'matrix search')
+  await click('[data-testid=fd-matrix-row] button[aria-expanded]')
+  await waitFor(`document.querySelector('[data-testid=fd-matrix-expanded]')?.textContent.includes('Purchase required')`, 'expanded row')
+  await screenshot('fulfilment-dashboard')
+  await click('[data-testid=fd-export]')
+  await waitFor(`!!document.querySelector('[data-testid=fd-export-dialog]')`, 'export dialog')
+  await click('[data-testid=fd-export-all]')
+  await waitFor(`document.querySelector('[data-testid=fd-export-summary]').textContent.startsWith('22 section')`, 'select all')
+  await click('[data-testid=fd-export-go]')
+  await waitFor(`document.querySelector('[data-testid=fd-export-done]')?.textContent.includes('.xlsx downloaded (22 sections)')`, 'xlsx export')
+  await evaluate(`(() => { window.__fdBlobs = []; const orig = URL.createObjectURL; URL.createObjectURL = (b) => { window.__fdBlobs.push(b); return orig.call(URL, b) }; return true })()`)
+  await choose('[data-testid=fd-export-format]', 'PDF (.pdf)')
+  await click('[data-testid=fd-export-go]')
+  await waitFor(`document.querySelector('[data-testid=fd-export-done]')?.textContent.includes('.pdf downloaded')`, 'pdf export')
+  const pdfB64 = await evaluate(`(async () => { const b = window.__fdBlobs.find((x) => x.type === 'application/pdf'); const u = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s) })()`)
+  const pdf = Buffer.from(pdfB64, 'base64')
+  writeFileSync(path.join(outDir, 'fulfilment-export.pdf'), pdf)
+  const pdfText = pdf.toString('latin1')
+  assert(pdfText.startsWith('%PDF-') && pdfText.includes('/Encoding /Identity-H') && pdfText.includes('/FontFile2'), 'PDF with the embedded Unicode font')
+  assert(pdfText.includes('/SMask'), 'Devanagari text drawn by the browser and embedded (not replaced)')
+  assert(pdfText.includes('/DCTDecode'), 'ALTON logo embedded')
+  await choose('[data-testid=fd-export-format]', 'CSV (.csv)')
+  await click('[data-testid=fd-export-go]')
+  await waitFor(`document.querySelector('[data-testid=fd-export-done]')?.textContent.includes('-csv.zip downloaded')`, 'csv zip export')
+  await click('[data-testid=fd-export-none]')
+  await waitFor(`document.querySelector('[data-testid=fd-export-go]').disabled`, 'nothing selected: export disabled')
+  await click('[data-testid=fd-export-dialog] button', 'Close')
+  await click('[data-testid=fd-merge]')
+  await waitFor(`!!document.querySelector('[data-testid=fd-merge-dialog]') && document.querySelector('[data-testid=fd-merge-selected]').textContent.includes('SO-000001')`, 'merge dialog, current order preselected')
+  await waitFor(`!!document.querySelector('[aria-label="Select SO-000002"]')`, 'orders to merge listed')
+  await click('[aria-label="Select SO-000002"]')
+  await click('[data-testid=fd-merge-go]')
+  await waitFor(`location.pathname === '/sales/fulfilment' && location.search.includes('so1') && location.search.includes('so2')`, 'consolidated page')
+  await waitFor(`!!document.querySelector('[data-testid=fd-orders]') && !!document.querySelector('[data-testid=fd-views]')`, 'consolidated dashboard')
+  assert(rpcCalls('sales_order_fulfilment_data').at(-1).body.p_so_ids.slice().sort().join() === 'so1,so2', 'merged data request')
+  assert(await evaluate(`document.querySelector('[data-testid=fd-matrix]').textContent.includes('Consolidated product view')`), 'consolidated product view first')
+  await click('[data-testid=fd-views] button', 'Individual sales order / PO view')
+  await waitFor(`document.querySelectorAll('[data-testid=fd-matrix-row]').length === 4`, 'order-wise rows')
+  await click('[data-testid=fd-views] button', 'Planning allocation sequence')
+  await waitFor(`!!document.querySelector('[data-testid=fd-sequence]')`, 'allocation sequence')
+  await click('[data-testid=fd-views] button', 'Consolidated BOM and procurement')
+  await waitFor(`document.querySelector('[data-testid=fd-consolidated-bom]')?.textContent.includes('MOCK-CLAY')`, 'consolidated BOM')
+  await choose('[data-testid=fd-priority]', 'Earliest order date first')
+  await waitFor(`location.search.includes('priority=ORDER_DATE')`, 'priority kept in the address')
+  await screenshot('fulfilment-consolidated')
 })
 
 await step('sales order page: fulfilment quantities, shortages with preferred supplier, one-click production order', async () => {

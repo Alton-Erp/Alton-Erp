@@ -145,6 +145,8 @@ export const SUB_ROUTES: { path: string; permission: PermissionCode | null; comp
   { path: '/sales/orders/new', permission: 'sales_orders.create', component: lazy(() => import('@/pages/sales/sales-order-entry-page')) },
   { path: '/sales/orders/import', permission: 'sales_orders.create', component: lazy(() => import('@/pages/sales/sales-import-page')) },
   { path: '/sales/orders/:soId', permission: 'sales_orders.read', component: lazy(() => import('@/pages/sales/sales-order-v2-page')) },
+  // Consolidated fulfilment dashboard of several orders (Merge Sales Orders / POs; planning view only, nothing is merged).
+  { path: '/sales/fulfilment', permission: 'sales_orders.read', component: lazy(() => import('@/pages/sales/sales-fulfilment-page')) },
   { path: '/sales/orders/:soId/edit', permission: 'sales_orders.update', component: lazy(() => import('@/pages/sales/sales-order-entry-page')) },
   { path: '/ledger/new', permission: 'ledger.read', component: lazy(() => import('@/pages/ledger/party-form-page')) },
   { path: '/ledger/:partyId', permission: 'ledger.read', component: lazy(() => import('@/pages/ledger/party-detail-page')) },

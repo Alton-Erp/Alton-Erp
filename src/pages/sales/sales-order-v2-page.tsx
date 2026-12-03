@@ -18,6 +18,7 @@ import { formatQty } from '@/features/inventory/inventory-model'
 import { WarningList } from '@/features/production/production-v2-components'
 import { INVOICE_STATUS_LABEL, NON_STOCK_LABEL, orderInvoiceLabel, orderInvoiceStatus } from '@/features/sales/pending-invoice-model'
 import { soStatusMeta } from '@/features/sales/sales-v2-model'
+import { FulfilmentDashboard } from '@/features/sales/fulfilment/fulfilment-dashboard'
 import { ExpiryBadge } from '@/features/sales/sales-badges'
 import { AUTO_CANCEL_REASON, expiryRelative, istToday } from '@/features/sales/so-expiry-model'
 import { useAsync } from '@/hooks/use-async'
@@ -95,6 +96,9 @@ export default function SalesOrderV2Page() {
       {message && <p role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-2.5 text-sm text-green-800">{message}</p>}
       <WarningList warnings={warnings ?? d.warnings} />
       {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">{error}</p>}
+
+      {/* Fulfilment dashboard (read-only) above the existing order details and actions. */}
+      <FulfilmentDashboard orderIds={[d.sales_order_id]} merged={false} refreshKey={refresh} />
 
       <Card className="mb-6">
         <CardContent className="space-y-4 p-5">

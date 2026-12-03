@@ -76,7 +76,7 @@ describe('list filters', () => {
   const today = '2026-12-03'
   const open = { op: 'not_in', column: 'order_status', values: ['CANCELLED', 'FULFILLED'] }
   it('one filter per requirement', () => {
-    assert.deepEqual(Object.keys(EXPIRY_FILTER_LABELS), ['all', 'today', 'within3', 'within7', 'expired', 'auto', 'review', 'none'])
+    assert.deepEqual(Object.keys(EXPIRY_FILTER_LABELS), ['all', 'today', 'within3', 'within7', 'expired', 'auto', 'review', 'none', 'po_expired', 'po_within7'])
     assert.deepEqual(expiryConditions('all', today), [])
     assert.deepEqual(expiryConditions('today', today), [{ op: 'eq', column: 'expiry_date', value: today }, open])
     assert.deepEqual(expiryConditions('within3', today), [{ op: 'gte', column: 'expiry_date', value: today }, { op: 'lte', column: 'expiry_date', value: '2026-12-06' }, open])

@@ -102,6 +102,7 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
     shipping_address: so?.shipping_address_snapshot ?? '',
     requested_delivery_date: so?.requested_delivery_date ?? '',
     expiry_date: so?.expiry_date ?? '',
+    customer_po_expiry_date: so?.customer_po_expiry_date ?? '',
     // New orders start with the defaults from ERP Settings → Sales.
     payment_terms: so ? (so.payment_terms ?? '') : (erpPrefs?.['sales.default_payment_terms'] ?? ''),
     delivery_instructions: so ? (so.delivery_instructions ?? '') : (erpPrefs?.['sales.default_delivery_instructions'] ?? ''),
@@ -201,6 +202,7 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
     if (!so && h.order_date > today) problems.push('The order date cannot be in the future.')
     const expiryProblem = expiryDateError(h.order_date, h.expiry_date)
     if (expiryProblem) problems.push(expiryProblem)
+    if (expiryDateError(null, h.customer_po_expiry_date)) problems.push('Enter a valid customer PO expiry date.')
     if (so && dispatchedAny && h.correction_reason.trim().length < 3) problems.push('Part of this order was dispatched: enter the reason for the correction.')
     if (problems.length) return setError(problems.join(' '))
     setBusy(draft ? 'draft' : 'save')
@@ -208,7 +210,7 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
       const res = await saveSalesOrderV2(so?.id ?? null, {
         customer_id: customerId, order_date: h.order_date, customer_gstin: h.customer_gstin.trim() || null, billing_address: h.billing_address.trim() || null,
         shipping_address: h.shipping_address.trim() || null, requested_delivery_date: h.requested_delivery_date || null,
-        expiry_date: (h.expiry_date ?? '').trim() || null, payment_terms: h.payment_terms.trim() || null,
+        expiry_date: (h.expiry_date ?? '').trim() || null, customer_po_expiry_date: (h.customer_po_expiry_date ?? '').trim() || null, payment_terms: h.payment_terms.trim() || null,
         delivery_instructions: h.delivery_instructions.trim() || null, customer_reference: h.customer_reference.trim() || null,
         ...(so ? {} : { customer_po_number: h.customer_reference.trim() || null }),
         internal_notes: h.internal_notes.trim() || null, warehouse_id: h.warehouse_id || null,
@@ -264,6 +266,12 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
                 data-testid="so-expiry-date" aria-describedby="so-expiry-help" />
               <p id="so-expiry-help" className="text-xs text-muted-foreground">{EXPIRY_HELP}{h.expiry_date ? ` Valid through ${h.expiry_date} (India time).` : ' Leave blank for no expiry.'}</p>
               {h.expiry_date && h.expiry_date < istToday() && <p className="text-xs text-amber-800" data-testid="so-expiry-past">This date has passed: the outstanding quantity will be cancelled at the next automatic check (within 15 minutes).</p>}
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="so-po-expiry">Customer PO expiry date <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <Input id="so-po-expiry" type="date" value={h.customer_po_expiry_date ?? ''} onChange={(e) => set('customer_po_expiry_date')(e.target.value)}
+                data-testid="so-po-expiry-date" aria-describedby="so-po-expiry-help" />
+              <p id="so-po-expiry-help" className="text-xs text-muted-foreground">The customer's own PO validity, for information. It never cancels the order (only the expiry date above does).</p>
             </div>
             <div className="space-y-1"><Label htmlFor="so-terms">Payment terms</Label><Input id="so-terms" maxLength={200} value={h.payment_terms} onChange={(e) => set('payment_terms')(e.target.value)} placeholder="e.g. 30 days" /></div>
             <div className="space-y-1"><Label htmlFor="so-ref">Reference number</Label><Input id="so-ref" maxLength={100} value={h.customer_reference} onChange={(e) => set('customer_reference')(e.target.value)} placeholder="Customer's order no." /></div>

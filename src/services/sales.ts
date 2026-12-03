@@ -54,6 +54,9 @@ export interface OrderListFilters {
   expiryFrom?: string | null
   expiryTo?: string | null
   sort?: OrderSort
+  /** Optional: dispatch warehouse and order-level fulfilment status (merge dialog). */
+  warehouseId?: string | null
+  fulfilmentStatus?: string | null
 }
 
 const OPEN_STATUSES: SalesOrderStatus[] = ['PENDING_CONFIRMATION', 'CONFIRMED', 'PARTIALLY_ALLOCATED', 'READY_FOR_FULFILMENT', 'IN_FULFILMENT', 'PARTIALLY_FULFILLED', 'ON_HOLD']
@@ -68,6 +71,8 @@ export async function fetchOrdersPage(filters: OrderListFilters, page: number, p
   if (filters.source) query = query.eq('source', filters.source)
   if (filters.from) query = query.gte('order_date', filters.from)
   if (filters.to) query = query.lte('order_date', filters.to)
+  if (filters.warehouseId) query = query.eq('warehouse_id', filters.warehouseId)
+  if (filters.fulfilmentStatus) query = query.eq('fulfilment_status', filters.fulfilmentStatus as NonNullable<SalesOrderListRow['fulfilment_status']>)
   for (const c of expiryConditions(filters.expiry ?? 'all', istToday(), { from: filters.expiryFrom, to: filters.expiryTo })) {
     if (c.op === 'is_null') query = query.filter(c.column, 'is', null)
     else if (c.op === 'not_null') query = query.not(c.column, 'is', null)
@@ -527,3 +532,7 @@ export const fetchFulfilmentReport = (
     p_status: f.status,
     p_transporter: f.transporter,
   })
+
+/** Fulfilment dashboard data for one or several orders (read-only; sections of other modules only with their permission). */
+export const fetchFulfilmentData = (orderIds: string[]) =>
+  rpc<import('@/features/sales/fulfilment/fulfilment-model').FulfilmentData>('sales_order_fulfilment_data', { p_so_ids: orderIds })

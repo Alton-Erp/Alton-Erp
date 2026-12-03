@@ -90,7 +90,7 @@ export function expiryRelative(expiry: string, today: string): string {
   return d > 0 ? `in ${d} days` : `${-d} days ago`
 }
 
-export type ExpiryFilter = 'all' | 'today' | 'within3' | 'within7' | 'expired' | 'auto' | 'review' | 'none'
+export type ExpiryFilter = 'all' | 'today' | 'within3' | 'within7' | 'expired' | 'auto' | 'review' | 'none' | 'po_expired' | 'po_within7'
 
 export const EXPIRY_FILTER_LABELS: Record<ExpiryFilter, string> = {
   all: 'Any expiry',
@@ -101,6 +101,8 @@ export const EXPIRY_FILTER_LABELS: Record<ExpiryFilter, string> = {
   auto: 'Auto-cancelled',
   review: 'Expired – requires review',
   none: 'No expiry date',
+  po_expired: 'Customer PO expired',
+  po_within7: 'Customer PO expiring within 7 days',
 }
 
 /** Filters that only make sense across every order status (the status tab is switched to All for them). */
@@ -125,6 +127,9 @@ export function expiryConditions(filter: ExpiryFilter, today: string, range: { f
     case 'auto': c.push({ op: 'eq', column: 'cancellation_source', value: 'AUTO_EXPIRY' }); break
     case 'review': c.push({ op: 'not_null', column: 'expiry_review_reason' }, OPEN); break
     case 'none': c.push({ op: 'is_null', column: 'expiry_date' }); break
+    // Customer PO expiry: information only (open orders whose customer PO has expired or expires soon).
+    case 'po_expired': c.push({ op: 'lt', column: 'customer_po_expiry_date', value: today }, OPEN); break
+    case 'po_within7': c.push({ op: 'gte', column: 'customer_po_expiry_date', value: today }, { op: 'lte', column: 'customer_po_expiry_date', value: addDays(today, 7) }, OPEN); break
     default: break
   }
   if (range.from && ISO.test(range.from)) c.push({ op: 'gte', column: 'expiry_date', value: range.from })

@@ -84,6 +84,8 @@ export type SalesOrderRow = {
   cancelled_at: string | null
   /** Optional (20261231091600): valid through this date (Asia/Kolkata), then cancelled automatically. */
   expiry_date: string | null
+  /** Optional customer PO expiry (informational; never cancels anything). */
+  customer_po_expiry_date: string | null
   /** MANUAL or AUTO_EXPIRY, set on cancellation. */
   cancellation_source: 'MANUAL' | 'AUTO_EXPIRY' | null
   /** Why an expired order was not cancelled automatically. */

@@ -78,6 +78,7 @@ export default function SalesOrdersPage() {
       <span className="inline-flex flex-col gap-1 text-xs" data-testid="so-expiry-cell">
         {o.expiry_date && <span className="tabular-nums">{formatDate(o.expiry_date)}{o.order_status !== 'CANCELLED' && o.order_status !== 'FULFILLED' && <span className="block text-muted-foreground">{expiryRelative(o.expiry_date, today)}</span>}</span>}
         <ExpiryBadge order={o} today={today} />
+        {o.customer_po_expiry_date && <span className="text-muted-foreground" data-testid="so-po-expiry-cell">PO {formatDate(o.customer_po_expiry_date)}{o.customer_po_expiry_date < today && o.order_status !== 'CANCELLED' && o.order_status !== 'FULFILLED' ? ' · expired' : ''}</span>}
       </span>
     ) },
     { id: 'priority', header: 'Priority', cell: (o) => <span className={o.priority === 'URGENT' || o.priority === 'HIGH' ? 'font-medium text-amber-800' : ''}>{PRIORITY_LABELS[o.priority]}</span> },

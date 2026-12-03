@@ -66,6 +66,12 @@ const migration = await read(path.join(migDir, `${NAME}.sql`))
 await db.exec(migration)
 await db.exec(migration)
 console.log(`✓ ${NAME} applied (twice)`)
+// The customer PO expiry date (information only) is added by the next migration on top of this one.
+const PO_NAME = '20261231091700_customer_po_expiry'
+const poMigration = await read(path.join(migDir, `${PO_NAME}.sql`))
+await db.exec(poMigration)
+await db.exec(poMigration)
+console.log(`✓ ${PO_NAME} applied (twice)`)
 
 // ---- Fixtures ----------------------------------------------------------------------------------------------------------------------------------
 let n = 0
@@ -123,6 +129,18 @@ const keep = await saveSo({ internal_notes: 'x' }, await editLines(S1), S1)
 ok('an edit without the expiry key keeps the expiry date', !keep.error && (await val(`select expiry_date::text from public.sales_orders where id = $1`, [S1])) === addDays(today, 20), keep.error)
 const clr = await saveSo({ expiry_date: '' }, await editLines(S1), S1)
 ok('clearing the expiry date: no expiry', !clr.error && (await so(S1)).expiry_date === null, clr.error)
+const po1 = await saveSo({ customer_po_expiry_date: addDays(today, 4) }, await editLines(S1), S1)
+const evPo = await rows(`select details from public.sales_order_events where sales_order_id = $1 and event_type = 'EDITED' order by created_at desc limit 1`, [S1])
+ok('customer PO expiry date: stored separately from the sales order expiry, recorded in the order history', !po1.error
+  && (await val(`select customer_po_expiry_date::text from public.sales_orders where id = $1`, [S1])) === addDays(today, 4) && (await so(S1)).expiry_date === null
+  && evPo[0]?.details?.changes?.some((c) => c.field === 'customer PO expiry date' && c.new === addDays(today, 4)), po1.error ?? evPo)
+const poBad = await saveSo({ customer_po_expiry_date: 'soon' }, await editLines(S1), S1)
+ok('…an invalid customer PO expiry date is rejected', /valid customer po expiry date/i.test(poBad.error ?? ''), poBad)
+const poNew = await saveSo({ customer_po_expiry_date: addDays(today, 9) }, [{ product_id: P, quantity: 1 }])
+ok('…set when creating an order', !poNew.error && (await val(`select customer_po_expiry_date::text from public.sales_orders where id = $1`, [poNew.value.sales_order_id])) === addDays(today, 9), poNew.error)
+const keepPo = await saveSo({ internal_notes: 'y' }, await editLines(S1), S1)
+ok('…kept by an edit that does not send it; cleared with an empty value', !keepPo.error && (await val(`select customer_po_expiry_date::text from public.sales_orders where id = $1`, [S1])) === addDays(today, 4)
+  && !(await saveSo({ customer_po_expiry_date: '' }, await editLines(S1), S1)).error && (await so(S1)).customer_po_expiry_date === null)
 const ro = await (async () => {
   const role = await val(`select r.code from public.roles r where exists (select 1 from public.role_permissions rp join public.permissions p on p.id = rp.permission_id where rp.role_id = r.id and p.code = 'sales_orders.read')
     and not exists (select 1 from public.role_permissions rp join public.permissions p on p.id = rp.permission_id where rp.role_id = r.id and p.code in ('sales_orders.update', 'sales_orders.create')) order by r.code limit 1`)
@@ -261,6 +279,14 @@ const reopen = await saveSo({ expiry_date: addDays(today, 30) }, await editLines
 ok('changing the expiry date of a cancelled order is refused (never reopened)', Boolean(reopen.error) && (await so(U)).order_status === 'CANCELLED'
   && (await val(`select expiry_date::text from public.sales_orders where id = $1`, [U])) === yesterday, reopen)
 
+// ---- Customer PO expiry never cancels ------------------------------------------------------------------------------------------------
+console.log('\nCustomer PO expiry (information only)')
+const POX = await newSo(3)
+await rows(`update public.sales_orders set customer_po_expiry_date = $2::date where id = $1`, [POX, addDays(today, -10)])
+await run()
+ok('an order whose customer PO expired (and no sales order expiry) is not cancelled and dispatch is not blocked', (await so(POX)).order_status !== 'CANCELLED'
+  && !(await dispatch(POX, 1)).error)
+
 // ---- Failure, retry, idempotency ---------------------------------------------------------------------------------------------------------------
 console.log('\nFailure, retry and repeated runs')
 const FX = await newSo(6)
@@ -331,7 +357,7 @@ await db.close()
 const db2 = new PGlite()
 await db2.exec(await read(path.join(root, 'supabase', 'tests', 'local_supabase_shim.sql')))
 for (const f of files.filter((x) => x < `${NAME}.sql`)) await db2.exec(await read(path.join(migDir, f)))
-const srcs = async () => (await db2.query(`select string_agg(proname || ':' || md5(prosrc), ',' order by proname) as s from pg_proc
+const srcs = async () => (await db2.query(`select string_agg(proname || ':' || md5(replace(prosrc, chr(13), '')), ',' order by proname) as s from pg_proc
   where proname in ('sales_order_cancel', 'sales_order_v2_save', 'sales_order_v2_cancel', 'sales_order_v2_dispatch')`)).rows[0].s
 const cols = async () => (await db2.query(`select string_agg(column_name, ',' order by ordinal_position) as s from information_schema.columns where table_name = 'sales_order_list'`)).rows[0].s
 const original = await srcs()
@@ -344,6 +370,16 @@ ok('rollback restores the functions and the list view exactly; no expiry objects
   && (await db2.query(`select count(*)::int as n from pg_proc where proname like 'so_expiry%' or proname in ('so_cancel_apply', 'so_outstanding', 'sales_order_expiry_overview')`)).rows[0].n === 0)
 await db2.exec(migration)
 ok('re-apply after rollback', (await srcs()) === changed && (await cols()) === changedCols && changedCols.includes('expiry_date'))
+const saveSrc = async () => (await db2.query(`select md5(replace(prosrc, chr(13), '')) as s from pg_proc where proname = 'sales_order_v2_save'`)).rows[0].s
+const before091700 = await saveSrc()
+await db2.exec(poMigration)
+const with091700 = await saveSrc()
+const poCols = await cols()
+await db2.exec(await read(path.join(root, 'supabase', 'rollback', `${PO_NAME}_down.sql`)))
+ok('customer PO expiry rollback: the order save of 20261231091600 restored exactly, the column removed, the list view as before', before091700 !== with091700
+  && (await saveSrc()) === before091700 && poCols.includes('customer_po_expiry_date') && !(await cols()).includes('customer_po_expiry_date') && (await cols()) === changedCols)
+await db2.exec(poMigration)
+ok('…and re-applied', (await saveSrc()) === with091700 && (await cols()) === poCols)
 await db2.close()
 
 console.log(`\n${failed === 0 ? '✓' : '✗'} Sales order expiry check: ${passed} passed, ${failed} failed`)
