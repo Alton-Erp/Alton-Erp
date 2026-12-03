@@ -18,6 +18,8 @@ import { formatQty } from '@/features/inventory/inventory-model'
 import { WarningList } from '@/features/production/production-v2-components'
 import { INVOICE_STATUS_LABEL, NON_STOCK_LABEL, orderInvoiceLabel, orderInvoiceStatus } from '@/features/sales/pending-invoice-model'
 import { soStatusMeta } from '@/features/sales/sales-v2-model'
+import { ExpiryBadge } from '@/features/sales/sales-badges'
+import { AUTO_CANCEL_REASON, expiryRelative, istToday } from '@/features/sales/so-expiry-model'
 import { useAsync } from '@/hooks/use-async'
 import { useRequestKey } from '@/hooks/use-request-key'
 import { describeDataError } from '@/lib/errors'
@@ -101,6 +103,27 @@ export default function SalesOrderV2Page() {
             {so.requested_delivery_date && <span className="text-sm text-muted-foreground">Expected delivery {formatDate(so.requested_delivery_date)}</span>}
             {so.payment_terms && <span className="text-sm text-muted-foreground">· {so.payment_terms}</span>}
           </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="so-expiry">
+            <span className="text-muted-foreground">Expiry date</span>
+            <span className="tabular-nums">{so.expiry_date ? formatDate(so.expiry_date) : 'None'}</span>
+            {so.expiry_date && so.order_status !== 'CANCELLED' && so.order_status !== 'FULFILLED' && <span className="text-xs text-muted-foreground">({expiryRelative(so.expiry_date, istToday())})</span>}
+            <ExpiryBadge order={so} today={istToday()} />
+          </div>
+          {so.cancellation_source === 'AUTO_EXPIRY' && (
+            <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm" data-testid="so-auto-cancelled">
+              {AUTO_CANCEL_REASON}{so.cancelled_at ? ` on ${formatDateTime(so.cancelled_at)}` : ''}: the outstanding quantity was cancelled and its reservations released; dispatched quantities, invoices and accounting are unchanged.
+            </p>
+          )}
+          {so.expiry_review_reason && so.order_status !== 'CANCELLED' && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" data-testid="so-expiry-review">
+              Expired – requires review: {so.expiry_review_reason} Extend the expiry date or cancel the order.
+            </p>
+          )}
+          {so.expiry_date && !so.expiry_review_reason && so.expiry_date < istToday() && so.order_status !== 'CANCELLED' && so.order_status !== 'FULFILLED' && (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              This order has expired: no further dispatch is allowed and its outstanding quantity will be cancelled automatically within 15 minutes, unless the expiry date is extended.
+            </p>
+          )}
           <dl className="grid gap-3 text-sm sm:grid-cols-3 xl:grid-cols-6">
             <div><dt className="text-xs text-muted-foreground">Subtotal</dt><dd className="tabular-nums">{money(so.gross_total)}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Discounts</dt><dd className="tabular-nums">{money(so.discount_total)}</dd></div>

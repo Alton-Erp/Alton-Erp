@@ -1,4 +1,5 @@
 import { StatusBadge } from '@/components/common/status-badge'
+import { EXPIRY_STATE_LABELS, EXPIRY_STATE_TONES, expiryState, type ExpiryFields } from '@/features/sales/so-expiry-model'
 import {
   FULFILMENT_STATUS_LABELS,
   FULFILMENT_STATUS_TONE,
@@ -29,4 +30,10 @@ export function FulfilmentStatusBadge({ status, overdue }: { status: string; ove
 
 export function ReturnStatusBadge({ status }: { status: string }) {
   return <StatusBadge label={RETURN_STATUS_LABELS[status] ?? status} tone={RETURN_STATUS_TONE[status] ?? 'neutral'} />
+}
+
+/** Expiry date state of a sales order (see so-expiry-model). */
+export function ExpiryBadge({ order, today }: { order: ExpiryFields; today: string }) {
+  const state = expiryState(order, today)
+  return <StatusBadge label={EXPIRY_STATE_LABELS[state]} tone={EXPIRY_STATE_TONES[state]} />
 }

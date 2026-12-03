@@ -2999,6 +2999,19 @@ const api = http.createServer((req, res) => {
           })
         case 'sales_order_cancel':
           return send(res, 200, { status: 'CANCELLED', released_quantity: 0, fulfilments_cancelled: 0, dispatched_kept: 0 })
+        case 'sales_order_expiry_overview':
+          return send(res, 200, {
+            today: '2026-12-03',
+            scheduler: { available: true, scheduled: true, job: { schedule: '*/15 * * * *', active: true },
+              last_run: { started_at: NOW, finished_at: NOW, cancelled: 1, review: 1, failed: 0 } },
+            orders: [
+              { id: 'so1', sales_order_number: 'SO-000077', customer_name: 'ACME Builders', order_date: '2026-11-20', expiry_date: '2026-11-30', order_status: 'CANCELLED',
+                cancelled_at: NOW, review_reason: null, last_error: null, kind: 'AUTO_CANCELLED', outstanding: 0, cancelled_quantity: 400 },
+              { id: 'so2', sales_order_number: 'SO-000078', customer_name: 'ACME Builders', order_date: '2026-11-21', expiry_date: '2026-12-01', order_status: 'IN_FULFILMENT',
+                cancelled_at: null, review_reason: 'Picking / packing in progress (FUL-000031): finish the dispatch or cancel the pick list, then cancel or extend the order.',
+                last_error: null, kind: 'REVIEW', outstanding: 5, cancelled_quantity: 0 },
+            ],
+          })
         case 'customer_return_review':
           return send(res, 200, { status: body.p_decision === 'AUTHORIZE' ? 'AUTHORIZED' : 'REJECTED' })
         case 'fulfilment_report':
@@ -6006,6 +6019,55 @@ await step('sales order Excel import: 2 worksheets, any headers, EAN / SKU match
     SO_IMPORT_BARCODES = false
     SO_IMPORT_LOOKUP_FAILURES = 0
   }
+})
+
+await step('sales order expiry: optional date validated against the order date, sent on save; list column, filters and sort; order page; expired orders on Order Cancellation', async () => {
+  await goto('/sales/orders/new')
+  await waitFor(`!!document.querySelector('#so-customer') && !!document.querySelector('[data-testid=so-expiry-date]')`, 'entry form with expiry date')
+  assert(await evaluate(bodyHas('Outstanding order quantities will automatically be cancelled after the expiry date.')), 'helper text missing')
+  await choose('#so-customer', 'ACME')
+  await fill('#so-p-0', 'MOCK-WC-1')
+  await press('#so-p-0')
+  await waitFor(bodyHas('MOCK-WC-1 · PCS'), 'product chosen')
+  await fill('input[aria-label="Quantity line 1"]', '4')
+  const saves = rpcCalls('sales_order_v2_save').length
+  await fill('[data-testid=so-expiry-date]', '2000-01-01')
+  await click('button[type=submit]', 'Save and reserve stock')
+  await waitFor(bodyHas('The expiry date cannot be before the order date.'), 'expiry before order date rejected')
+  assert(rpcCalls('sales_order_v2_save').length === saves, 'saved with an expiry before the order date')
+  const future = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10)
+  await fill('[data-testid=so-expiry-date]', future)
+  await click('button[type=submit]', 'Save and reserve stock')
+  await waitFor(`location.pathname === '/sales/orders/so1'`, 'order page')
+  const sv = rpcCalls('sales_order_v2_save').at(-1).body
+  assert(rpcCalls('sales_order_v2_save').length === saves + 1 && sv.p_header.expiry_date === future, JSON.stringify(sv.p_header))
+  await waitFor(`!!document.querySelector('[data-testid=so-expiry]')`, 'expiry on the order page')
+  assert(await evaluate(`document.querySelector('[data-testid=so-expiry]').textContent.includes('No expiry')`), 'order without expiry not shown as No expiry')
+
+  await goto('/sales/orders')
+  await waitFor(`document.querySelectorAll('[data-testid=so-expiry-cell]').length > 0`, 'expiry column')
+  assert(await evaluate(`[...document.querySelectorAll('[data-testid=so-expiry-cell]')].every((c) => c.textContent.includes('No expiry'))`), 'badge missing')
+  assert(await evaluate(`!!document.querySelector('[data-testid=so-list-import-excel]') && !!document.querySelector('main a[href="/sales/orders/new"]')`), 'import / new order buttons lost')
+  const lastList = () => decodeURIComponent(requests.filter((r) => r.path === '/rest/v1/sales_order_list').at(-1)?.query ?? '')
+  await choose('[data-testid=so-expiry-filter]', 'Expiring within 7 days')
+  for (let i = 0; i < 50 && !lastList().includes('expiry_date=gte.'); i++) await sleep(100)
+  assert(/expiry_date=gte\.\d{4}-\d{2}-\d{2}/.test(lastList()) && /expiry_date=lte\./.test(lastList()) && lastList().includes('order_status=not.in.(CANCELLED,FULFILLED)'), lastList())
+  await choose('[data-testid=so-expiry-filter]', 'No expiry date')
+  for (let i = 0; i < 50 && !lastList().includes('expiry_date=is.null'); i++) await sleep(100)
+  assert(lastList().includes('expiry_date=is.null'), lastList())
+  await choose('[data-testid=so-expiry-filter]', 'Auto-cancelled')
+  for (let i = 0; i < 50 && !(lastList().includes('cancellation_source=eq.AUTO_EXPIRY') && !lastList().includes('order_status=in.')); i++) await sleep(100)
+  assert(lastList().includes('cancellation_source=eq.AUTO_EXPIRY') && !lastList().includes('order_status=in.'), `auto-cancelled not across all statuses: ${lastList()}`)
+  await choose('[data-testid=so-sort]', 'Expiry date: earliest first')
+  for (let i = 0; i < 50 && !lastList().includes('expiry_date.asc'); i++) await sleep(100)
+  assert(/order=expiry_date\.asc\.nullslast/.test(lastList()), lastList())
+  assert(/offset=0|limit=25/.test(lastList()), 'paging lost')
+  await screenshot('sales-orders-expiry')
+
+  await goto('/sales/cancellation')
+  await waitFor(bodyHasAll('Expired sales orders', 'SO-000077', 'SO-000078', 'Auto cancelled', 'Expired – requires review', 'every 15 minutes'), 'expired orders card')
+  assert(await evaluate(bodyHas('Picking / packing in progress (FUL-000031)')), 'review reason missing')
+  assert(await evaluate(bodyHas('by System')), 'system actor missing')
 })
 
 await step('sales order page: fulfilment quantities, shortages with preferred supplier, one-click production order', async () => {

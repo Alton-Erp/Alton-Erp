@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { formatQty } from '@/features/inventory/inventory-model'
+import { ExpiredOrdersCard } from '@/features/sales/expired-orders-card'
 import { FulfilmentStatusBadge } from '@/features/sales/sales-badges'
 import { NoOrderSelected, OrderContextBar } from '@/features/sales/so-picker'
 import { useSoSelection } from '@/features/sales/use-so-selection'
@@ -97,6 +98,7 @@ export default function CancellationPage() {
           )}
         </div>
       )}
+      {has('sales_orders.read') && <ExpiredOrdersCard refresh={refresh} />}
       <ConfirmDialog open={asking} onOpenChange={setAsking} destructive title={`Cancel ${p?.sales_order_number ?? ''}?`} confirmLabel="Cancel order"
         description={`${p?.reservations.length ?? 0} reservation(s) will be released and ${p?.fulfilments.filter((f) => f.will_cancel).length ?? 0} open pick list(s) cancelled. This cannot be undone; the order and its history are kept.`}
         onConfirm={async () => {

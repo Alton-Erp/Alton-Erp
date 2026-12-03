@@ -82,6 +82,14 @@ export type SalesOrderRow = {
   confirmed_at: string | null
   cancelled_by: string | null
   cancelled_at: string | null
+  /** Optional (20261231091600): valid through this date (Asia/Kolkata), then cancelled automatically. */
+  expiry_date: string | null
+  /** MANUAL or AUTO_EXPIRY, set on cancellation. */
+  cancellation_source: 'MANUAL' | 'AUTO_EXPIRY' | null
+  /** Why an expired order was not cancelled automatically. */
+  expiry_review_reason: string | null
+  expiry_review_at: string | null
+  expiry_last_error: string | null
   created_at: string
   updated_at: string
 }

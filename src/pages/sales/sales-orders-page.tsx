@@ -12,9 +12,10 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatQty } from '@/features/inventory/inventory-model'
-import { OrderFulfilmentBadge, SalesOrderStatusBadge } from '@/features/sales/sales-badges'
+import { ExpiryBadge, OrderFulfilmentBadge, SalesOrderStatusBadge } from '@/features/sales/sales-badges'
 import { PRIORITY_LABELS } from '@/features/sales/sales-model'
 import { SoExcelImportDialog } from '@/features/sales/so-excel-import-dialog'
+import { EXPIRY_FILTER_LABELS, EXPIRY_FILTERS_ALL_STATUSES, expiryRelative, istToday, type ExpiryFilter, type OrderSort } from '@/features/sales/so-expiry-model'
 import { putSoImport } from '@/features/sales/so-import-handoff'
 import { useAsync } from '@/hooks/use-async'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
@@ -37,6 +38,11 @@ export default function SalesOrdersPage() {
   const [tab, setTab] = useUrlEnum<Tab>('tab', ['ALL', 'OPEN', 'NEEDS_ACTION', 'FULFILLED', 'CANCELLED'], 'OPEN', PAGE_KEY)
   const [customer, setCustomer] = useState('all')
   const [source, setSource] = useState('all')
+  const [expiry, setExpiry] = useState<ExpiryFilter>('all')
+  const [expiryFrom, setExpiryFrom] = useState('')
+  const [expiryTo, setExpiryTo] = useState('')
+  const [sort, setSort] = useState<OrderSort>('order_date')
+  const today = istToday()
   const [term, setTerm] = useState('')
   const search = useDebouncedValue(term, 300)
   const [page, setPage] = useUrlPage()
@@ -45,7 +51,8 @@ export default function SalesOrdersPage() {
   const status: OrderStatusFilter = tab === 'ALL' ? null : tab
   const list = useAsync(() => fetchOrdersPage({
     search, status, customerId: customer === 'all' ? null : customer, source: source === 'all' ? null : (source as 'CUSTOMER_PO' | 'MANUAL'), from: null, to: null,
-  }, page, pageSize), [search, tab, customer, source, page, pageSize])
+    expiry, expiryFrom: expiryFrom || null, expiryTo: expiryTo || null, sort,
+  }, page, pageSize), [search, tab, customer, source, expiry, expiryFrom, expiryTo, sort, page, pageSize])
   const reset = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0) }
 
   const columns: DataTableColumn<SalesOrderListRow>[] = [
@@ -67,6 +74,12 @@ export default function SalesOrdersPage() {
       ))}</span>
     ) },
     { id: 'due', header: 'Requested', cell: (o) => (o.requested_delivery_date ? formatDate(o.requested_delivery_date) : '—') },
+    { id: 'expiry', header: 'Expiry', headerTitle: 'Valid through this date (India time); the outstanding quantity is cancelled automatically after it.', cell: (o) => (
+      <span className="inline-flex flex-col gap-1 text-xs" data-testid="so-expiry-cell">
+        {o.expiry_date && <span className="tabular-nums">{formatDate(o.expiry_date)}{o.order_status !== 'CANCELLED' && o.order_status !== 'FULFILLED' && <span className="block text-muted-foreground">{expiryRelative(o.expiry_date, today)}</span>}</span>}
+        <ExpiryBadge order={o} today={today} />
+      </span>
+    ) },
     { id: 'priority', header: 'Priority', cell: (o) => <span className={o.priority === 'URGENT' || o.priority === 'HIGH' ? 'font-medium text-amber-800' : ''}>{PRIORITY_LABELS[o.priority]}</span> },
   ]
 
@@ -96,6 +109,31 @@ export default function SalesOrdersPage() {
           <Select value={source} onValueChange={reset(setSource)}>
             <SelectTrigger aria-label="Source" className="w-40"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="all">All sources</SelectItem><SelectItem value="CUSTOMER_PO">From customer PO</SelectItem><SelectItem value="MANUAL">Manual</SelectItem></SelectContent>
+          </Select>
+          <Select value={expiry} onValueChange={(v) => {
+            const f = v as ExpiryFilter
+            setExpiry(f)
+            // Auto-cancelled orders are cancelled: show them whatever status tab was open. Changing the tab also resets the page
+            // (one address update; two in the same moment would overwrite each other).
+            if (EXPIRY_FILTERS_ALL_STATUSES.includes(f) && tab !== 'ALL' && tab !== 'CANCELLED') setTab('ALL')
+            else setPage(0)
+          }}>
+            <SelectTrigger aria-label="Expiry" className="w-56" data-testid="so-expiry-filter"><SelectValue /></SelectTrigger>
+            <SelectContent>{(Object.keys(EXPIRY_FILTER_LABELS) as ExpiryFilter[]).map((k) => <SelectItem key={k} value={k}>{EXPIRY_FILTER_LABELS[k]}</SelectItem>)}</SelectContent>
+          </Select>
+          <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+            Expiry
+            <Input type="date" aria-label="Expiry from" className="w-36" value={expiryFrom} onChange={(e) => { setExpiryFrom(e.target.value); setPage(0) }} />
+            to
+            <Input type="date" aria-label="Expiry to" className="w-36" value={expiryTo} min={expiryFrom || undefined} onChange={(e) => { setExpiryTo(e.target.value); setPage(0) }} />
+          </span>
+          <Select value={sort} onValueChange={(v) => { setSort(v as OrderSort); setPage(0) }}>
+            <SelectTrigger aria-label="Sort" className="w-52" data-testid="so-sort"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="order_date">Newest orders first</SelectItem>
+              <SelectItem value="expiry_asc">Expiry date: earliest first</SelectItem>
+              <SelectItem value="expiry_desc">Expiry date: latest first</SelectItem>
+            </SelectContent>
           </Select>
         </CardContent>
       </Card>

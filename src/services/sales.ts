@@ -1,3 +1,4 @@
+import { expiryConditions, istToday, type ExpiryFilter, type OrderSort } from '@/features/sales/so-expiry-model'
 import { requireSupabase } from '@/lib/supabase'
 import type { Json } from '@/types/database'
 import type {
@@ -48,6 +49,11 @@ export interface OrderListFilters {
   source: 'CUSTOMER_PO' | 'MANUAL' | null
   from: string | null
   to: string | null
+  /** Expiry date filter, expiry date range and sort (optional; default: no expiry filter, newest order first). */
+  expiry?: ExpiryFilter
+  expiryFrom?: string | null
+  expiryTo?: string | null
+  sort?: OrderSort
 }
 
 const OPEN_STATUSES: SalesOrderStatus[] = ['PENDING_CONFIRMATION', 'CONFIRMED', 'PARTIALLY_ALLOCATED', 'READY_FOR_FULFILMENT', 'IN_FULFILMENT', 'PARTIALLY_FULFILLED', 'ON_HOLD']
@@ -62,9 +68,18 @@ export async function fetchOrdersPage(filters: OrderListFilters, page: number, p
   if (filters.source) query = query.eq('source', filters.source)
   if (filters.from) query = query.gte('order_date', filters.from)
   if (filters.to) query = query.lte('order_date', filters.to)
+  for (const c of expiryConditions(filters.expiry ?? 'all', istToday(), { from: filters.expiryFrom, to: filters.expiryTo })) {
+    if (c.op === 'is_null') query = query.filter(c.column, 'is', null)
+    else if (c.op === 'not_null') query = query.not(c.column, 'is', null)
+    else if (c.op === 'not_in') query = query.not(c.column, 'in', `(${c.values.join(',')})`)
+    else query = query.filter(c.column, c.op, c.value)
+  }
   const term = filters.search.trim().replace(/[%,()*]/g, ' ').trim()
   if (term) query = query.or(`sales_order_number.ilike.%${term}%,customer_name_snapshot.ilike.%${term}%,customer_po_number.ilike.%${term}%`)
   const from = page * pageSize
+  if (filters.sort === 'expiry_asc' || filters.sort === 'expiry_desc') {
+    query = query.order('expiry_date', { ascending: filters.sort === 'expiry_asc', nullsFirst: false })
+  }
   const { data, error, count } = await query.order('order_date', { ascending: false }).order('sales_order_number', { ascending: false }).range(from, from + pageSize - 1)
   if (error) throw error
   return { rows: (data ?? []) as SalesOrderListRow[], total: count ?? 0 }
@@ -255,6 +270,32 @@ export interface CancelPreview {
 export const fetchCancelPreview = (id: string) => rpc<CancelPreview>('sales_order_cancel_preview', { p_so_id: id })
 export const cancelOrder = (id: string, reason: string, key: string) =>
   rpc<{ status: SalesOrderStatus; released_quantity: number; fulfilments_cancelled: number; dispatched_kept: number }>('sales_order_cancel', { p_so_id: id, p_reason: reason, p_idempotency_key: key })
+
+/** Expired sales orders (automatically cancelled, awaiting cancellation, needing review) and the expiry scheduler's status. */
+export interface ExpiryOverview {
+  today: string
+  scheduler: {
+    available: boolean
+    scheduled: boolean
+    job: { schedule: string; active: boolean } | null
+    last_run: { started_at: string; finished_at: string | null; cancelled: number; review: number; failed: number } | null
+  }
+  orders: {
+    id: string
+    sales_order_number: string
+    customer_name: string
+    order_date: string
+    expiry_date: string
+    order_status: SalesOrderStatus
+    cancelled_at: string | null
+    review_reason: string | null
+    last_error: string | null
+    kind: 'AUTO_CANCELLED' | 'REVIEW' | 'PENDING'
+    outstanding: number
+    cancelled_quantity: number
+  }[]
+}
+export const fetchExpiryOverview = () => rpc<ExpiryOverview>('sales_order_expiry_overview', {})
 
 // ---------------------------------------------------------------------------
 // Fulfilments: picking, packing, dispatch, delivery

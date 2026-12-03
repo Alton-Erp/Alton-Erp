@@ -24,6 +24,7 @@ import { useErpPreferences } from '@/features/management/erp-preferences'
 import { QuickAddProductDialog } from '@/features/products/quick-add-product'
 import { isInterState, priceOrder, validateSoForm } from '@/features/sales/sales-v2-model'
 import { SoExcelImportDialog } from '@/features/sales/so-excel-import-dialog'
+import { EXPIRY_HELP, expiryDateError, istToday } from '@/features/sales/so-expiry-model'
 import type { ImportedLine } from '@/features/sales/so-excel-import-model'
 import { takeSoImport } from '@/features/sales/so-import-handoff'
 import { useAsync } from '@/hooks/use-async'
@@ -100,6 +101,7 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
     billing_address: so?.billing_address_snapshot ?? '',
     shipping_address: so?.shipping_address_snapshot ?? '',
     requested_delivery_date: so?.requested_delivery_date ?? '',
+    expiry_date: so?.expiry_date ?? '',
     // New orders start with the defaults from ERP Settings → Sales.
     payment_terms: so ? (so.payment_terms ?? '') : (erpPrefs?.['sales.default_payment_terms'] ?? ''),
     delivery_instructions: so ? (so.delivery_instructions ?? '') : (erpPrefs?.['sales.default_delivery_instructions'] ?? ''),
@@ -197,13 +199,16 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
     })), { freight: h.freight_amount, other: h.other_charges_amount })
     if (h.requested_delivery_date && h.requested_delivery_date < h.order_date) problems.push('The expected delivery date cannot be before the order date.')
     if (!so && h.order_date > today) problems.push('The order date cannot be in the future.')
+    const expiryProblem = expiryDateError(h.order_date, h.expiry_date)
+    if (expiryProblem) problems.push(expiryProblem)
     if (so && dispatchedAny && h.correction_reason.trim().length < 3) problems.push('Part of this order was dispatched: enter the reason for the correction.')
     if (problems.length) return setError(problems.join(' '))
     setBusy(draft ? 'draft' : 'save')
     try {
       const res = await saveSalesOrderV2(so?.id ?? null, {
         customer_id: customerId, order_date: h.order_date, customer_gstin: h.customer_gstin.trim() || null, billing_address: h.billing_address.trim() || null,
-        shipping_address: h.shipping_address.trim() || null, requested_delivery_date: h.requested_delivery_date || null, payment_terms: h.payment_terms.trim() || null,
+        shipping_address: h.shipping_address.trim() || null, requested_delivery_date: h.requested_delivery_date || null,
+        expiry_date: (h.expiry_date ?? '').trim() || null, payment_terms: h.payment_terms.trim() || null,
         delivery_instructions: h.delivery_instructions.trim() || null, customer_reference: h.customer_reference.trim() || null,
         ...(so ? {} : { customer_po_number: h.customer_reference.trim() || null }),
         internal_notes: h.internal_notes.trim() || null, warehouse_id: h.warehouse_id || null,
@@ -253,6 +258,13 @@ function EntryForm({ customers, companyGstin, header: so, lines: soLines, crumbs
             <div className="space-y-1 sm:col-span-2"><Label htmlFor="so-bill">Billing address</Label><Textarea id="so-bill" rows={2} maxLength={1000} value={h.billing_address} onChange={(e) => set('billing_address')(e.target.value)} /></div>
             <div className="space-y-1 sm:col-span-2"><Label htmlFor="so-ship">Shipping address</Label><Textarea id="so-ship" rows={2} maxLength={1000} value={h.shipping_address} onChange={(e) => set('shipping_address')(e.target.value)} /></div>
             <div className="space-y-1"><Label htmlFor="so-exp">Expected delivery date</Label><Input id="so-exp" type="date" min={h.order_date} value={h.requested_delivery_date} onChange={(e) => set('requested_delivery_date')(e.target.value)} /></div>
+            <div className="space-y-1">
+              <Label htmlFor="so-expiry">Expiry date <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <Input id="so-expiry" type="date" min={h.order_date} value={h.expiry_date ?? ''} onChange={(e) => set('expiry_date')(e.target.value)}
+                data-testid="so-expiry-date" aria-describedby="so-expiry-help" />
+              <p id="so-expiry-help" className="text-xs text-muted-foreground">{EXPIRY_HELP}{h.expiry_date ? ` Valid through ${h.expiry_date} (India time).` : ' Leave blank for no expiry.'}</p>
+              {h.expiry_date && h.expiry_date < istToday() && <p className="text-xs text-amber-800" data-testid="so-expiry-past">This date has passed: the outstanding quantity will be cancelled at the next automatic check (within 15 minutes).</p>}
+            </div>
             <div className="space-y-1"><Label htmlFor="so-terms">Payment terms</Label><Input id="so-terms" maxLength={200} value={h.payment_terms} onChange={(e) => set('payment_terms')(e.target.value)} placeholder="e.g. 30 days" /></div>
             <div className="space-y-1"><Label htmlFor="so-ref">Reference number</Label><Input id="so-ref" maxLength={100} value={h.customer_reference} onChange={(e) => set('customer_reference')(e.target.value)} placeholder="Customer's order no." /></div>
             <div className="space-y-1"><Label htmlFor="so-wh">Dispatch warehouse</Label>
