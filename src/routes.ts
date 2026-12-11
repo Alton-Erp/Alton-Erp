@@ -143,6 +143,8 @@ export const SUB_ROUTES: { path: string; permission: PermissionCode | null; comp
   { path: '/goods-receipts/:receiptId', permission: 'purchases.read', component: lazy(() => import('@/pages/purchasing/goods-receipt-detail-page')) },
   { path: '/goods-receipts/:receiptId/print', permission: 'purchases.read', component: lazy(() => import('@/pages/purchasing/grn-print-page')) },
   { path: '/sales/orders/new', permission: 'sales_orders.create', component: lazy(() => import('@/pages/sales/sales-order-entry-page')) },
+  { path: '/sales/orders/import-multiple-pos', permission: 'customer_po.import', component: lazy(() => import('@/pages/sales/multi-po-import-page')) },
+  { path: '/sales/production-planning', permission: 'manufacturing.read', component: lazy(() => import('@/pages/production/sales-production-workspace-page')) },
   { path: '/sales/orders/import', permission: 'sales_orders.create', component: lazy(() => import('@/pages/sales/sales-import-page')) },
   { path: '/sales/orders/:soId', permission: 'sales_orders.read', component: lazy(() => import('@/pages/sales/sales-order-v2-page')) },
   // Consolidated fulfilment dashboard of several orders (Merge Sales Orders / POs; planning view only, nothing is merged).

@@ -88,6 +88,8 @@ export default function SalesOrdersPage() {
     <>
       <PageHeader actions={
         <>
+          {has('customer_po.import') && <Button variant="outline" asChild><Link to="/sales/orders/import-multiple-pos"><FileSpreadsheet /> Import multiple POs</Link></Button>}
+          {has('manufacturing.read') && <Button variant="outline" asChild><Link to="/sales/production-planning">Sales and production planning</Link></Button>}
           {/* Excel import into a new order (the multi-order import, /sales/orders/import, is linked from the wizard). */}
           {has('sales_orders.create') && <Button variant="outline" onClick={() => setImporting(true)} data-testid="so-list-import-excel"><FileSpreadsheet /> Import from Excel</Button>}
           {has('sales_orders.create') && <Button asChild><Link to="/sales/orders/new"><Plus /> New sales order</Link></Button>}

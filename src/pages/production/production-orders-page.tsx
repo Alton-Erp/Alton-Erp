@@ -15,6 +15,8 @@ import { describeDataError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { fetchProductionOrders } from '@/services/production'
+import { ProductionBatch } from '@/features/production/production-batch'
+import { planningRpc } from '@/services/multi-po'
 import type { ProductionOrderListRow } from '@/types/database-production'
 import { useUrlEnum } from '@/hooks/use-url-state'
 
@@ -25,6 +27,9 @@ export default function ProductionOrdersPage() {
   // Kept in the address, so Back from a record returns to the same tab.
   const [filter, setFilter] = useUrlEnum<Filter>('status', ['OPEN', 'PENDING_APPROVAL', 'RUNNING', 'ON_HOLD', 'COMPLETED', 'CANCELLED', 'ALL'], 'OPEN')
   const [creating, setCreating] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [selectionError, setSelectionError] = useState<string | null>(null)
+  const [selecting, setSelecting] = useState(false)
   // Search runs on the server too (number, product, BOM, warehouses, components, batches, receipts), beyond the loaded 2,000 orders.
   const [serverSearch, setServerSearch] = useState('')
   const orders = useAsync(
@@ -50,13 +55,16 @@ export default function ProductionOrdersPage() {
     <>
       <PageHeader
         actions={
+          <><Button variant="outline" asChild><Link to="/sales/production-planning">Sales order-wise production</Link></Button>
           <PermissionGate permission="production_order.create">
             <Button variant="outline" asChild><Link to="/production/import"><Upload /> Import from Excel</Link></Button>
             <Button variant="outline" onClick={() => setCreating(true)}>Advanced order</Button>
             <Button asChild><Link to="/production/new"><Plus /> New production</Link></Button>
-          </PermissionGate>
+          </PermissionGate></>
         }
       />
+      {selectionError && <p role="alert" className="mb-3 text-sm text-shortage">{selectionError}</p>}
+      {selected.size > 0 && <ProductionBatch key={[...selected].sort().join(',')} ids={[...selected]} onApplied={orders.reload} />}
       <DataTable
         columns={columns}
         data={rows}
@@ -67,14 +75,21 @@ export default function ProductionOrdersPage() {
         onRowClick={(o) => navigate(`/production/orders/${o.id}`)}
         pageSize={20}
         searchPlaceholder="Search order, SKU, product, BOM, component or batch…"
-        onQueryChange={setServerSearch}
+        onQueryChange={(query) => { setSelected(new Set()); setServerSearch(query) }}
+        selection={{ selected, onChange: setSelected, noun: 'orders', rowLabel: (row) => `Select ${row.production_order_number}`, actions:
+          <Button size="sm" variant="outline" disabled={selecting} onClick={() => {
+            setSelecting(true); setSelectionError(null)
+            void planningRpc<string[]>('production_batch_order_ids', { p_status: filter === 'ALL' ? null : filter, p_search: serverSearch || null })
+              .then((ids) => setSelected(new Set(ids)), (e) => setSelectionError(describeDataError(e)))
+              .finally(() => setSelecting(false))
+          }}>Select all on server</Button> }}
         serverQuery={orders.loading ? undefined : serverSearch}
         searching={orders.loading && Boolean(serverSearch)}
         toolbar={
           <FilterTabs<Filter>
             label="Order status"
             value={filter}
-            onChange={setFilter}
+            onChange={(value) => { setSelected(new Set()); setFilter(value) }}
             options={[
               { value: 'OPEN', label: 'Open' },
               { value: 'PENDING_APPROVAL', label: 'Pending approval' },

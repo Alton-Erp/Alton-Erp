@@ -9,7 +9,7 @@ export type XStyle =
 
 export type XValue = string | number | boolean | null | undefined
 /** `cur`: ISO currency of a money cell (its own number format with that currency's symbol; never assumed to be INR). */
-export interface XCell { v: XValue; s?: XStyle; date?: boolean; cur?: string | null }
+export interface XCell { v: XValue; s?: XStyle; date?: boolean; cur?: string | null; sum?: string[] }
 export type XRowCell = XValue | XCell
 
 export interface XConditional {
@@ -165,7 +165,10 @@ function cellXml(r: number, c: number, raw: XRowCell, cur: CurrencyStyles): stri
   if (v === null || v === undefined || v === '') return style === 'default' ? '' : `<c r="${ref}" s="${XF[style]}"/>`
   if (typeof v === 'number' && Number.isFinite(v)) {
     const xf = cell.cur && (style === 'money' || style === 'total_money') ? cur.index(cell.cur, style === 'total_money') : XF[style]
-    return `<c r="${ref}" s="${xf}"><v>${v}</v></c>`
+    const ranges = cell.sum ?? []
+    if (ranges.some((range) => !/^[A-Z]{1,3}[1-9]\d*(?::[A-Z]{1,3}[1-9]\d*)?$/.test(range))) throw new Error('Invalid workbook total range')
+    const formula = ranges.length ? `<f>SUM(${ranges.join(',')})</f>` : ''
+    return `<c r="${ref}" s="${xf}">${formula}<v>${v}</v></c>`
   }
   if (typeof v === 'boolean') return `<c r="${ref}" s="${XF[style]}" t="b"><v>${v ? 1 : 0}</v></c>`
   const text = String(v)

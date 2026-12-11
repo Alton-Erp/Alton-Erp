@@ -50,12 +50,14 @@ export default function SalesDashboardPage() {
   return (
     <>
       <PageHeader title="Sales Dashboard" description="Sales orders, reserved stock, what must still be produced and what is short. Reservations never move stock; only dispatch does."
-        actions={has('sales_orders.create') && (
-          <>
+        actions={<>
+          {has('manufacturing.read') && <Button variant="outline" asChild><Link to="/sales/production-planning"><Factory /> Production planning</Link></Button>}
+          {has('customer_po.import') && <Button variant="outline" asChild><Link to="/sales/orders/import-multiple-pos"><Upload /> Import multiple POs</Link></Button>}
+          {has('sales_orders.create') && <>
             <Button variant="outline" asChild><Link to="/sales/orders/import"><Upload /> Import from Excel</Link></Button>
             <Button asChild><Link to="/sales/orders/new"><Plus /> New sales order</Link></Button>
-          </>
-        )} />
+          </>}
+        </>} />
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <DateRangeFilter value={period} onChange={setPeriod} />
         <div className="w-56 space-y-1"><Label htmlFor="sd-customer" className="text-xs">Customer</Label>

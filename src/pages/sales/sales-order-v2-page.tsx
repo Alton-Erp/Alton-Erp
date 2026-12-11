@@ -19,6 +19,7 @@ import { WarningList } from '@/features/production/production-v2-components'
 import { INVOICE_STATUS_LABEL, NON_STOCK_LABEL, orderInvoiceLabel, orderInvoiceStatus } from '@/features/sales/pending-invoice-model'
 import { soStatusMeta } from '@/features/sales/sales-v2-model'
 import { FulfilmentDashboard } from '@/features/sales/fulfilment/fulfilment-dashboard'
+import { SalesProductionImpact } from '@/features/sales/sales-production-impact'
 import { ExpiryBadge } from '@/features/sales/sales-badges'
 import { AUTO_CANCEL_REASON, expiryRelative, istToday } from '@/features/sales/so-expiry-model'
 import { useAsync } from '@/hooks/use-async'
@@ -81,9 +82,11 @@ export default function SalesOrderV2Page() {
   const produce = (lineId: string | null) => run('produce', async () => {
     const r = await createProductionFromSo(d.sales_order_id, lineId, request.key)
     request.renew()
-    done(r.created.length
+    const reserved = r.stock_plan?.filter((line) => line.stock > 0).map((line) => line.sku + ' ' + formatQty(line.stock, line.unit)).join(', ')
+    const stockMessage = reserved ? ' Reserved finished stock ' + reserved + '.' : ''
+    done((r.created.length
       ? `Production order(s) created: ${r.created.map((c) => `${c.production_order_number} (${c.sku} ${formatQty(c.quantity, c.unit)})`).join(', ')}.`
-      : 'No production order was needed.', r.skipped.map((s) => `${s.sku}: not created — ${s.reason}.`))
+      : 'No production order was needed.') + stockMessage, r.skipped.map((s) => `${s.sku}: not created — ${s.reason}.`))
   })
 
   return (
@@ -99,6 +102,7 @@ export default function SalesOrderV2Page() {
 
       {/* Fulfilment dashboard (read-only) above the existing order details and actions. */}
       <FulfilmentDashboard orderIds={[d.sales_order_id]} merged={false} refreshKey={refresh} />
+      <SalesProductionImpact orderId={d.sales_order_id} refreshToken={refresh} onChanged={() => setRefresh((n) => n + 1)} />
 
       <Card className="mb-6">
         <CardContent className="space-y-4 p-5">

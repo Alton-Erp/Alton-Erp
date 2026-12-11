@@ -131,6 +131,8 @@ export interface PdfTable {
   /** Landscape pages for this table (wide tables). */
   landscape?: boolean
   fontSize?: number
+  /** Compact, ruled columns for the shop-floor layout. */
+  grid?: boolean
 }
 
 interface Page { landscape: boolean; ops: string[] }
@@ -148,14 +150,15 @@ export interface PdfReportOptions {
   footer?: string
   fonts?: PdfFonts | null
   rasterizer?: TextRasterizer | null
+  shopFloor?: boolean
 }
 
 export class PdfReport {
   private pages: Page[] = []
   private y = 0
-  private readonly margin = 36
-  private readonly headerH = 46
-  private readonly footerH = 26
+  private get margin() { return this.opts.shopFloor ? 4.5 : 36 }
+  private get headerH() { return this.opts.shopFloor ? 9 : 46 }
+  private get footerH() { return this.opts.shopFloor ? 9 : 26 }
   private readonly opts: PdfReportOptions
   private readonly faces: [EmbeddedFace, EmbeddedFace] | null
   private readonly images: RasterImage[] = []
@@ -177,7 +180,10 @@ export class PdfReport {
   }
 
   private get page(): Page { return this.pages[this.pages.length - 1] }
-  private size(landscape: boolean) { return landscape ? { w: 842, h: 595 } : { w: 595, h: 842 } }
+  private size(landscape: boolean) {
+    if (this.opts.shopFloor) return landscape ? { w: 841.92, h: 595.32 } : { w: 595.32, h: 841.92 }
+    return landscape ? { w: 842, h: 595 } : { w: 595, h: 842 }
+  }
   private get pw() { return this.size(this.pages.length ? this.page.landscape : false).w }
   private get ph() { return this.size(this.pages.length ? this.page.landscape : false).h }
   private get contentW() { return this.pw - 2 * this.margin }
@@ -271,8 +277,9 @@ export class PdfReport {
    * word), the rest shared by weight. The font is made smaller (down to 5.5 pt) until the headings fit.
    */
   private layout(t: PdfTable, start: number): { size: number; widths: number[] } {
-    const pad = 2.5
+    const pad = t.grid ? 2 : 2.5
     const weights = t.columns.map((c) => c.weight ?? 1)
+    if (this.opts.shopFloor) return { size: start, widths: weights.map((w) => this.contentW * w / weights.reduce((sum, item) => sum + item, 0)) }
     for (let size = start; ; size = Math.round((size - 0.3) * 10) / 10) {
       const mins = t.columns.map((c) => Math.max(...c.label.split(/\s+/).map((w) => this.measure(w, size, true))) + 2 * pad + 1)
       const minSum = mins.reduce((s, m) => s + m, 0)
@@ -294,25 +301,28 @@ export class PdfReport {
   }
 
   table(t: PdfTable) {
-    const pad = 2.5
+    const pad = this.opts.shopFloor ? 1 : 2.5
     if (t.title) this.heading(t.title, t.landscape ?? false)
     else this.ensure(40, t.landscape ?? false)
     if (t.note) this.paragraph(t.note, 7.5, '0.35 0.35 0.45')
     const { size, widths } = this.layout(t, t.fontSize ?? (t.columns.length > 14 ? 6.6 : t.columns.length > 9 ? 7.2 : 7.8))
-    const lead = size + 2.2
-    const headLines = t.columns.map((c, i) => wrapText(c.label, widths[i] - 2 * pad, size, true, 5, this.measure))
-    const headH = Math.max(...headLines.map((l) => l.length)) * lead + 2 * pad
+    const lead = this.opts.shopFloor ? 10.68 : size + 2.2
+    const verticalPad = this.opts.shopFloor ? 0 : pad
+    const headLines = t.columns.map((c, i) => c.label.split("\n").flatMap((part) => wrapText(part, widths[i] - 2 * pad, size, true, t.grid ? 24 : 5, this.measure)))
+    const headH = Math.max(...headLines.map((l) => l.length)) * lead + 2 * verticalPad
     const drawHeader = () => {
-      this.rect(this.margin, this.y - headH, this.contentW, headH, BRAND)
+      this.rect(this.margin, this.y - headH, this.contentW, headH, t.grid ? '0.91 0.91 0.91' : BRAND)
       let x = this.margin
       t.columns.forEach((c, i) => {
         headLines[i].forEach((l, li) => {
           const tw = this.measure(l, size, true)
           const tx = c.align === 'right' ? x + widths[i] - pad - tw : c.align === 'center' ? x + (widths[i] - tw) / 2 : x + pad
-          this.text(tx, this.y - pad - size - li * lead + 1, l, size, true, '1 1 1')
+          this.text(tx, this.y - pad - size - li * lead + 1, l, size, true, t.grid ? '0 0 0' : '1 1 1')
         })
+        if (t.grid) this.line(x, this.y, x, this.y - headH, 0.45)
         x += widths[i]
       })
+      if (t.grid) this.line(x, this.y, x, this.y - headH, 0.45)
       this.y -= headH
     }
     this.ensure(headH + lead * 2)
@@ -325,11 +335,11 @@ export class PdfReport {
     }
     t.rows.forEach((row, ri) => {
       const style = t.rowStyles?.[ri] ?? null
-      const cells = t.columns.map((_, i) => wrapText(row[i] ?? '', widths[i] - 2 * pad, size, style === 'total', 6, this.measure))
-      const h = Math.max(...cells.map((l) => l.length)) * lead + 2 * pad
+      const cells = t.columns.map((_, i) => wrapText(row[i] ?? '', widths[i] - 2 * pad, size, style === 'total', this.opts.shopFloor ? Infinity : t.grid ? 40 : 6, this.measure))
+      const h = Math.max(...cells.map((l) => l.length)) * lead + 2 * verticalPad
       if (this.ensure(h)) drawHeader()
       if (style) this.rect(this.margin, this.y - h, this.contentW, h, FILL[style])
-      else if (ri % 2 === 1) this.rect(this.margin, this.y - h, this.contentW, h, '0.975 0.98 0.985')
+      else if (!t.grid && ri % 2 === 1) this.rect(this.margin, this.y - h, this.contentW, h, '0.975 0.98 0.985')
       let x = this.margin
       t.columns.forEach((c, i) => {
         cells[i].forEach((l, li) => {
@@ -337,8 +347,10 @@ export class PdfReport {
           const tx = c.align === 'right' ? x + widths[i] - pad - tw : c.align === 'center' ? x + (widths[i] - tw) / 2 : x + pad
           this.text(tx, this.y - pad - size - li * lead + 1, l, size, style === 'total', style === 'shortage' ? '0.6 0 0' : style === 'estimate' ? '0.11 0.31 0.85' : '0.1 0.1 0.1')
         })
+        if (t.grid) this.line(x, this.y, x, this.y - h, 0.55)
         x += widths[i]
       })
+      if (t.grid) this.line(x, this.y, x, this.y - h, 0.55)
       this.y -= h
       this.line(this.margin, this.y, this.margin + this.contentW, this.y, 0.85)
     })
@@ -353,6 +365,13 @@ export class PdfReport {
       const { w, h } = this.size(p.landscape)
       const ops: string[] = []
       const t = (x: number, y: number, s: string, size: number, bold = false, color = '0 0 0') => ops.push(this.textOps(x, y, s, size, bold, color))
+      if (this.opts.shopFloor) {
+        t(this.margin, 5.5, [this.opts.title, this.opts.subtitle, this.opts.generatedAt].filter(Boolean).join(' · '), 6)
+        const page = 'Page ' + (i + 1) + ' of ' + n
+        t(w - this.margin - this.measure(page, 6, false), 5.5, page, 6)
+        p.ops.unshift(...ops)
+        return
+      }
       let tx = this.margin + 62
       if (this.opts.logo) {
         const lh = 22

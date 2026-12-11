@@ -192,7 +192,7 @@ export const releaseSalesOrderV2 = (soId: string, reason: string | null) =>
   rpc<SoV2Summary & { finished_goods_released: number; materials_released: number }>('sales_order_v2_release', { p_so_id: soId, p_reason: reason })
 
 export const createProductionFromSo = (soId: string, lineId: string | null, key: string) =>
-  rpc<{ created: { line_no: number; sku: string; quantity: number; unit: string; order_id: string; production_order_number: string }[]; skipped: { line_no: number; sku: string; reason: string }[]; status: SoV2Status }>(
+  rpc<{ created: { line_no: number; sku: string; quantity: number; unit: string; order_id: string; production_order_number: string }[]; skipped: { line_no?: number; sku: string; reason: string }[]; stock_plan?: { sku: string; stock: number; unit: string }[]; status: SoV2Status }>(
     'sales_order_v2_create_production', { p_so_id: soId, p_line_id: lineId, p_idempotency_key: key })
 
 export const dispatchSalesOrderV2 = (soId: string, lines: { line_id: string; quantity: string }[], details: Record<string, string | null>, key: string) =>
